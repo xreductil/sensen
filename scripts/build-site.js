@@ -1567,6 +1567,7 @@ function seoDescription(title, pathLabel, isHome) {
   if (pathLabel === "/產品介紹") return "瀏覽森森點心坊線上商城，選購生日蛋糕、彌月禮盒、伴手禮、冷凍麵包與點心。";
   if (pathLabel === "/門市資訊") return "查看森森點心坊高雄門市地址、電話、營業時間與交通資訊。";
   if (pathLabel === "/常見問題") return "查看森森點心坊訂購、取貨、付款、配送與彌月試吃的常見問題。";
+  if (pathLabel === "/購物須知") return "查看森森點心坊購買前須知、退換貨規範與相關法規依據。";
   if (pathLabel === "/關於森森") return "認識森森點心坊的品牌故事、烘焙理念與新鮮美味的點心服務。";
   if (/^\/(?:最新消息|latest-news)\//.test(pathLabel)) return `閱讀森森點心坊「${cleanTitle}」的活動與產品消息。`;
   if (/^\/new-arrival\//.test(pathLabel)) return `認識森森點心坊新品「${cleanTitle}」，查看產品特色與訂購資訊。`;
@@ -3114,7 +3115,7 @@ function teaPartyOrderCopy() {
     ["文龍店", "鳳山區文龍東路336號", "07-7335812"],
   ];
   const storeRows = stores.map(([name, address, phone]) => `<li><strong>${escapeHtml(name)}</strong><span>${escapeHtml(address)}</span><a href="tel:${escapeAttr(phone)}">${escapeHtml(phone)}</a></li>`).join("");
-  return `<div class="tea-party-order-copy"><p>我們準備了許多客製化小麵包，提供大家選擇：</p><p>餐盒為客製化需求，最低量需10盒以上，可協助外送。</p><p class="tea-party-delivery-note"><span aria-hidden="true">📍</span>外送範圍為高雄市區。</p><p>歡迎洽詢門市訂購</p></div><div class="tea-party-store-info"><p class="tea-party-info-eyebrow">STORE INFORMATION</p><h2 id="tea-party-order-info-title">門市資訊</h2><ul>${storeRows}</ul></div>`;
+  return `<div class="tea-party-order-copy"><p>我們準備了許多客製化小麵包，提供大家選擇：</p><p>餐盒為客製化需求，最低量需30盒以上，可協助外送。</p><p class="tea-party-delivery-note"><span aria-hidden="true">📍</span>外送範圍為高雄市區。</p><p>歡迎洽詢門市訂購</p></div><div class="tea-party-store-info"><p class="tea-party-info-eyebrow">STORE INFORMATION</p><h2 id="tea-party-order-info-title">門市資訊</h2><ul>${storeRows}</ul></div>`;
 }
 
 function teaPartyArticleMarkup() {
@@ -3479,6 +3480,41 @@ function beanTartProductContent() {
   </section>`;
 }
 
+function shoppingGuideContent() {
+  return `<section class="privacy-page shopping-guide-page" aria-labelledby="shopping-guide-title">
+    <p class="privacy-lead">購買前請先閱讀退換貨須知，了解生鮮食品與商品瑕疵、毀損及出貨錯誤的處理方式。</p>
+    <section class="privacy-section">
+      <h2 id="shopping-guide-title">退換貨須知</h2>
+      <h3>購買前請留意</h3>
+      <ol>
+        <li>生鮮食品依相關法令規定，可能不適用七日猶豫期；實際仍應依商品性質及法令判定。</li>
+        <li>商品如有瑕疵、毀損或出貨錯誤，請儘速聯繫客服；退換貨及相關處理依適用法令與實際情況辦理。</li>
+        <li>如收到商品時發現毀損或品項錯誤，請保留商品與完整包裝，並拍照留存，儘速聯繫客服。</li>
+      </ol>
+    </section>
+    <section class="privacy-section">
+      <h2>法規依據</h2>
+      <ul>
+        <li>《消費者保護法》第 19 條。</li>
+        <li>《通訊交易解除權合理例外情事適用準則》第 2 條。</li>
+      </ul>
+    </section>
+  </section>`;
+}
+
+function writeShoppingGuidePage() {
+  const shoppingGuideFile = path.join(OUT_DIR, "購物須知", "index.html");
+  ensureDir(shoppingGuideFile);
+  fs.writeFileSync(shoppingGuideFile, layout({
+    title: "購物須知",
+    pathLabel: "/購物須知",
+    content: shoppingGuideContent(),
+    isAbout: true,
+    hasBrandedHero: true,
+    heroSource: "/images/headtitle-bg2.jpg",
+  }));
+}
+
 function pageContent(page) {
   const localPath = localPathFromUrl(page.url);
   if (localPath === "/404-error") {
@@ -3562,6 +3598,9 @@ function pageContent(page) {
   }
   if (localPath === "/常見問題") {
     return faqContent();
+  }
+  if (localPath === "/購物須知") {
+    return shoppingGuideContent();
   }
   if (localPath === "/聯絡我們" || localPath === "/contact") {
     return contactPageContent();
@@ -4155,7 +4194,8 @@ function syncStaticSnapshotContent() {
     if (page.localPath === "/常見問題") {
       snapshot = snapshot
         .replace(/<\/script>\s*<\/script>/g, "</script>")
-        .replace(/<script>\s*\(\(\) => \{\s*document\.querySelectorAll\('\.faq-item > button'\)[\s\S]*?<\/script>/g, "");
+        .replace(/<script>\s*\(\(\) => \{\s*document\.querySelectorAll\('\.faq-item > button'\)[\s\S]*?<\/script>/g, "")
+        .replace(/\n{4,}/g, "\n\n");
     }
     let updated = replaceSnapshotSection(snapshot, page.sectionClass, page.content);
     if (page.localPath === BIRTHDAY_CAKE_PATH) {
@@ -4456,6 +4496,21 @@ function syncCartScriptUrls() {
   }
 }
 
+function syncFooterLinks() {
+  const footerMarkup = `<footer class="footer"><span class="footer-item">© 2018 - 2026 森森點心坊. All Rights Reserved.</span><span class="footer-separator" aria-hidden="true"> | </span><span class="footer-item">Design by <a href="https://www.aq-webdesign.com/index.html" target="_blank" rel="noreferrer">A.Q.webdesign</a>.</span><span class="footer-separator" aria-hidden="true"> | </span><span class="footer-item"><a href="/%e8%b3%bc%e7%89%a9%e9%a0%88%e7%9f%a5/">購物須知</a></span><span class="footer-separator" aria-hidden="true"> | </span><span class="footer-item"><a href="/%e9%9a%b1%e7%a7%81%e6%ac%8a%e6%A2%9d%e6%ac%be/">隱私權政策</a></span></footer>`;
+  const walk = directory => fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const filePath = path.join(directory, entry.name);
+    return entry.isDirectory() ? walk(filePath) : [filePath];
+  });
+  if (!fs.existsSync(OUT_DIR)) return;
+  for (const filePath of walk(OUT_DIR)) {
+    if (path.extname(filePath).toLowerCase() !== ".html") continue;
+    const html = fs.readFileSync(filePath, "utf8");
+    const updated = html.replace(/<footer class="footer">[\s\S]*?<\/footer>/, footerMarkup);
+    if (updated !== html) fs.writeFileSync(filePath, updated);
+  }
+}
+
 function main() {
   // The crawler/API exports are intentionally not part of the deployable repo.
   // Keep the committed static snapshot when those optional source files are absent;
@@ -4486,6 +4541,8 @@ function main() {
     syncWebpImageAssets();
     rewriteEmptyCatalogPages();
     syncStaticSnapshotContent();
+    writeShoppingGuidePage();
+    syncFooterLinks();
     syncCartScriptUrls();
     syncHomeSnapshotContent();
     copyHomeFallback();
@@ -4646,6 +4703,10 @@ function main() {
     heroSource: "/images/headtitle-bg2.jpg",
   });
   fs.writeFileSync(privacyFile, privacyHtml);
+
+  writeShoppingGuidePage();
+  syncFooterLinks();
+
   fs.writeFileSync(path.join(OUT_DIR, "_redirects"), `${[...PRODUCT_ROUTE_ALIASES]
     .map(([aliasPath, canonicalPath]) => `${encodeURI(aliasPath)}/ ${encodeURI(canonicalPath)}/ 301`)
     .join("\n")}\n`);

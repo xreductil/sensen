@@ -1720,7 +1720,13 @@ body.site-search-open { overflow: hidden; }
 .privacy-contact p {
   margin: 0 0 14px;
 }
-.privacy-section ul {
+.privacy-section h3 {
+  margin: 28px 0 12px;
+  color: #6d5549;
+  font-size: 1.05rem;
+}
+.privacy-section ul,
+.privacy-section ol {
   margin: 0;
   padding-left: 1.5em;
 }
