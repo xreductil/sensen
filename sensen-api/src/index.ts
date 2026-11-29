@@ -313,6 +313,7 @@ const responseHeaders = (request: Request, extra: Record<string, string> = {}) =
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Accept, X-CSRF-Token",
@@ -1563,6 +1564,11 @@ export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.protocol === "http:" && url.hostname.endsWith(".workers.dev")) {
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 301);
+    }
+
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: responseHeaders(request) });
     }
@@ -1820,11 +1826,6 @@ export default {
         return json(request, { news: result.results.map(newsFromRow) });
       }
 
-      if (url.pathname === "/api/coupons" && request.method === "GET") {
-        const result = await env.DB.prepare(`SELECT code, label, type, value, min_amount AS min, enabled, updated_at AS updatedAt FROM coupons WHERE enabled = 1 ORDER BY updated_at DESC`).all<Record<string, unknown>>();
-        return json(request, { coupons: result.results });
-      }
-
       if (url.pathname === "/api/contact" && request.method === "POST") {
         const body = await parseBody(request);
         const sessionUser = await getSessionUser(env, request);
@@ -2033,10 +2034,20 @@ export default {
         }
 
         if (url.pathname === "/api/admin/products" && request.method === "GET") {
+          const pagination = readPagination(url, 100);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM products").first<{ count: number }>();
           const result = await env.DB.prepare(`${productSelect}
             LEFT JOIN categories c ON c.id = p.category_id
-            ORDER BY p.id DESC`).all<ProductRow>();
-          return json(request, { products: result.results.map(adminProductFromRow) });
+            ORDER BY p.id DESC LIMIT ?1 OFFSET ?2`).bind(pagination.pageSize, pagination.offset).all<ProductRow>();
+          return json(request, {
+            products: result.results.map(adminProductFromRow),
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/products" && (request.method === "POST" || request.method === "PATCH")) {
@@ -2167,8 +2178,19 @@ export default {
         }
 
         if (url.pathname === "/api/admin/news" && request.method === "GET") {
-          const result = await env.DB.prepare("SELECT * FROM news ORDER BY COALESCE(publish_at, created_at) DESC").all<Record<string, unknown>>();
-          return json(request, { news: result.results.map(newsFromRow) });
+          const pagination = readPagination(url, 100);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM news").first<{ count: number }>();
+          const result = await env.DB.prepare("SELECT * FROM news ORDER BY COALESCE(publish_at, created_at) DESC LIMIT ?1 OFFSET ?2")
+            .bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
+          return json(request, {
+            news: result.results.map(newsFromRow),
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/news" && (request.method === "POST" || request.method === "PATCH")) {
@@ -2212,8 +2234,19 @@ export default {
         }
 
         if (url.pathname === "/api/admin/coupons" && request.method === "GET") {
-          const result = await env.DB.prepare("SELECT code, label, type, value, min_amount AS min, enabled, updated_at AS updatedAt FROM coupons ORDER BY updated_at DESC").all<Record<string, unknown>>();
-          return json(request, { coupons: result.results });
+          const pagination = readPagination(url, 100);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM coupons").first<{ count: number }>();
+          const result = await env.DB.prepare("SELECT code, label, type, value, min_amount AS min, enabled, updated_at AS updatedAt FROM coupons ORDER BY updated_at DESC LIMIT ?1 OFFSET ?2")
+            .bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
+          return json(request, {
+            coupons: result.results,
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/coupons" && request.method === "POST") {
@@ -2252,8 +2285,19 @@ export default {
           const code = String(body.code || "").trim().toUpperCase();
           if (request.method === "DELETE") await env.DB.prepare("DELETE FROM coupons WHERE code = ?1").bind(code).run();
           else await env.DB.prepare("UPDATE coupons SET enabled = ?1, updated_at = CURRENT_TIMESTAMP WHERE code = ?2").bind(body.enabled === false ? 0 : 1, code).run();
-          const result = await env.DB.prepare("SELECT code, label, type, value, min_amount AS min, enabled, updated_at AS updatedAt FROM coupons ORDER BY updated_at DESC").all<Record<string, unknown>>();
-          return json(request, { coupons: result.results });
+          const pagination = readPagination(url, 100);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM coupons").first<{ count: number }>();
+          const result = await env.DB.prepare("SELECT code, label, type, value, min_amount AS min, enabled, updated_at AS updatedAt FROM coupons ORDER BY updated_at DESC LIMIT ?1 OFFSET ?2")
+            .bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
+          return json(request, {
+            coupons: result.results,
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/orders" && request.method === "GET") {
@@ -2339,7 +2383,9 @@ export default {
             `).bind(customerId).first<Record<string, unknown>>();
             if (!row) return json(request, { error: "找不到會員。" }, 404);
             const totals = await env.DB.prepare("SELECT COUNT(*) AS orderCount, COALESCE(SUM(total_amount), 0) AS totalSpent FROM orders WHERE user_id = ?1").bind(row.id).first<{ orderCount: number; totalSpent: number }>();
-            const orders = await env.DB.prepare("SELECT order_number AS id, total_amount AS total, status, created_at AS createdAt FROM orders WHERE user_id = ?1 ORDER BY created_at DESC").bind(row.id).all<Record<string, unknown>>();
+            const orderPagination = readPagination(url, 50);
+            const orders = await env.DB.prepare("SELECT order_number AS id, total_amount AS total, status, created_at AS createdAt FROM orders WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3")
+              .bind(row.id, orderPagination.pageSize, orderPagination.offset).all<Record<string, unknown>>();
             return json(request, {
               customer: {
                 id: row.id, name: row.name || "", email: row.email || "", phone: row.phone || "",
@@ -2347,6 +2393,12 @@ export default {
                 orderCount: Number(totals?.orderCount || 0), totalSpent: Number(totals?.totalSpent || 0),
               },
               orders: orders.results.map(order => ({ ...order, createdAt: utcDateString(order.createdAt) })),
+              pagination: {
+                page: orderPagination.page,
+                pageSize: orderPagination.pageSize,
+                total: Number(totals?.orderCount || 0),
+                totalPages: Math.ceil(Number(totals?.orderCount || 0) / orderPagination.pageSize),
+              },
             });
           }
           const pagination = readPagination(url);
@@ -2722,6 +2774,8 @@ export default {
       if (url.pathname === "/api/orders" && request.method === "GET") {
         const user = await getSessionUser(env, request);
         if (!user) return json(request, { error: "請先登入。" }, 401);
+        const pagination = readPagination(url, 50);
+        const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM orders WHERE user_id = ?1").bind(user.id).first<{ count: number }>();
         const result = await env.DB.prepare(`
           SELECT order_number AS id, total_amount AS total, status, created_at AS createdAt,
                  shipping_method AS shippingMethod, fulfillment_date AS fulfillmentDate,
@@ -2730,8 +2784,17 @@ export default {
           FROM orders
           WHERE user_id = ?1
           ORDER BY created_at DESC
-        `).bind(user.id).all<Record<string, unknown>>();
-        return json(request, { orders: result.results.map(order => ({ ...order, createdAt: utcDateString(order.createdAt) })) });
+          LIMIT ?2 OFFSET ?3
+        `).bind(user.id, pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
+        return json(request, {
+          orders: result.results.map(order => ({ ...order, createdAt: utcDateString(order.createdAt) })),
+          pagination: {
+            page: pagination.page,
+            pageSize: pagination.pageSize,
+            total: Number(total?.count || 0),
+            totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+          },
+        });
       }
 
       if (url.pathname === "/api/points" && request.method === "GET") {

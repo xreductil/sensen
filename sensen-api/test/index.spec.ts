@@ -58,6 +58,23 @@ describe("sensen-api Worker", () => {
     expect(await response.json()).toEqual({ error: "找不到 API 路徑。" });
   });
 
+  it("redirects direct production Worker HTTP requests to HTTPS", async () => {
+    const request = new IncomingRequest("http://sensen-api.jinfeng8605.workers.dev/health", { redirect: "manual" });
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(request, env, ctx);
+    await waitOnExecutionContext(ctx);
+
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe("https://sensen-api.jinfeng8605.workers.dev/health");
+  });
+
+  it("does not expose discount codes through a public endpoint", async () => {
+    const response = await SELF.fetch("https://example.com/api/coupons");
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "找不到 API 路徑。" });
+  });
+
   it("only allows configured browser origins for credentialed CORS", async () => {
     const blocked = await SELF.fetch("https://example.com/api/news", {
       headers: { origin: "https://evil.example" },

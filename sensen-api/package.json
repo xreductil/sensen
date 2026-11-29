@@ -11,9 +11,10 @@
     "upload-assets": "node scripts/upload-r2-assets.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@cloudflare/vitest-plugin": "^1.10.1",
+    "@types/node": "^26.6.11",
     "typescript": "^5.5.2",
-    "vitest": "~4.1.0",
-    "wrangler": "^4.125.0"
+    "vitest": "^4.1.12",
+    "wrangler": "^4.169.1"
   }
 }
