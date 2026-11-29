@@ -377,6 +377,44 @@ const base32Decode = (value: string) => {
 
 const sha256Hex = async (value: string) => bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 
+const base64UrlEncode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+
+const base64UrlDecode = (value: string) => {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  const binary = atob(normalized);
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+};
+
+const mfaEncryptionKey = async (env: Env) => {
+  const configuredSecret = String((env as unknown as Record<string, unknown>).MFA_ENCRYPTION_KEY || "").trim();
+  if (!configuredSecret) throw new Error("MFA_ENCRYPTION_KEY is not configured.");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(configuredSecret));
+  return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+};
+
+const encryptTotpSecret = async (env: Env, secret: string) => {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await mfaEncryptionKey(env),
+    new TextEncoder().encode(secret),
+  );
+  return `v1.${base64UrlEncode(iv)}.${base64UrlEncode(new Uint8Array(encrypted))}`;
+};
+
+const decryptTotpSecret = async (env: Env, storedSecret: string) => {
+  if (!storedSecret || !storedSecret.startsWith("v1.")) return storedSecret;
+  const [, encodedIv, encodedCiphertext] = storedSecret.split(".");
+  if (!encodedIv || !encodedCiphertext) throw new Error("Invalid encrypted TOTP secret.");
+  const decrypted = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: base64UrlDecode(encodedIv) },
+    await mfaEncryptionKey(env),
+    base64UrlDecode(encodedCiphertext),
+  );
+  return new TextDecoder().decode(decrypted);
+};
+
 const secureStringEqual = (left: string, right: string) => {
   const leftBytes = new TextEncoder().encode(left);
   const rightBytes = new TextEncoder().encode(right);
@@ -2284,7 +2322,8 @@ export default {
         }
 
         if (user.role === "admin") {
-          const totp = String(user.totp_secret || "").trim();
+          const storedTotp = String(user.totp_secret || "").trim();
+          const totp = storedTotp ? await decryptTotpSecret(env, storedTotp) : "";
           const totpCodeInput = String(body.totp || body.totpCode || "").trim();
           const setupToken = String(body.mfaSetupToken || "").trim();
           if (Number(user.totp_enabled || 0) === 1 && totp) {
@@ -2296,6 +2335,10 @@ export default {
             }
             if (!(await verifyTotp(totp, totpCodeInput))) {
               return noStoreJson(request, { error: "Microsoft Authenticator 驗證碼錯誤。", mfaRequired: true }, 401);
+            }
+            if (!storedTotp.startsWith("v1.")) {
+              await env.DB.prepare("UPDATE users SET totp_secret = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+                .bind(await encryptTotpSecret(env, totp), user.id).run();
             }
             await clearAdminMfaAttempts(env, user.id);
           } else {
@@ -2316,10 +2359,10 @@ export default {
               }
               await env.DB.prepare(`
                 UPDATE users
-                SET totp_enabled = 1, totp_setup_token_hash = NULL, totp_setup_expires_at = NULL,
+                SET totp_secret = ?1, totp_enabled = 1, totp_setup_token_hash = NULL, totp_setup_expires_at = NULL,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?1
-              `).bind(user.id).run();
+                WHERE id = ?2
+              `).bind(await encryptTotpSecret(env, totp), user.id).run();
               await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
               await clearAdminMfaAttempts(env, user.id);
             } else {
@@ -2327,10 +2370,10 @@ export default {
               const nextSetupToken = randomToken();
               await env.DB.prepare(`
                 UPDATE users
-                SET totp_secret = COALESCE(totp_secret, ?1), totp_setup_token_hash = ?2,
+                SET totp_secret = ?1, totp_setup_token_hash = ?2,
                     totp_setup_expires_at = datetime('now', '+15 minutes'), updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?3
-              `).bind(secret, await sha256Hex(nextSetupToken), user.id).run();
+              `).bind(await encryptTotpSecret(env, secret), await sha256Hex(nextSetupToken), user.id).run();
               return noStoreJson(request, {
                 mfaSetupRequired: true,
                 mfaSetupToken: nextSetupToken,
