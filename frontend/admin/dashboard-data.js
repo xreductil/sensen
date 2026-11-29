@@ -145,7 +145,24 @@
       }).reduce((sum, order) => sum + Math.max(0, Number(order.total || 0)), 0));
       const max = Math.max(1, ...sales);
       const salesTotal = sales.reduce((sum, value) => sum + value, 0);
-      chart.innerHTML = `<div class="admin-live-chart" role="img" aria-label="Sales linked to real orders. Purchase has no cost data yet."><div class="admin-live-legend"><span style="--legend-color:#E66239">Sales ${money(salesTotal)}</span><span style="--legend-color:#4FAF7A">Purchase 尚無進貨成本資料</span></div>${sales.length ? `<div class="admin-live-bars" style="grid-template-columns:repeat(${points.length},minmax(2rem,1fr))">${points.map((point, index) => `<div class="admin-live-bar-group"><div class="admin-live-bar-stack"><span class="admin-live-bar" style="--bar-color:#E66239;height:${Math.max(2, sales[index] / max * 100)}%" title="Sales ${money(sales[index])}"${sales[index] ? '' : ' data-zero="true"'}></span><span class="admin-live-bar" style="--bar-color:#4FAF7A;height:2px" title="Purchase 尚無進貨成本資料" data-zero="true"></span></div><small>${escapeHtml(point.label)}</small></div>`).join('')}</div>` : '<div class="admin-live-empty">目前沒有訂單銷售資料。</div>'}</div>`;
+      const chartWidth = Math.max(600, points.length * 54);
+      const baseline = 226;
+      const plotTop = 18;
+      const plotHeight = baseline - plotTop;
+      const groupWidth = chartWidth / Math.max(1, points.length);
+      const barWidth = Math.max(8, Math.min(18, groupWidth * .28));
+      const gridLines = [0, .25, .5, .75, 1].map(ratio => {
+        const y = baseline - plotHeight * ratio;
+        return `<line class="admin-sales-grid-line" x1="0" y1="${y}" x2="${chartWidth}" y2="${y}"></line>`;
+      }).join('');
+      const bars = points.map((point, index) => {
+        const center = groupWidth * index + groupWidth / 2;
+        const height = sales[index] ? Math.max(3, sales[index] / max * plotHeight) : 2;
+        const y = baseline - height;
+        const label = escapeHtml(point.label);
+        return `<g class="admin-sales-group"><rect class="admin-sales-bar" x="${center - barWidth - 2}" y="${y}" width="${barWidth}" height="${height}" rx="3"><title>Sales ${money(sales[index])}</title></rect><rect class="admin-purchase-bar" x="${center + 2}" y="${baseline - 2}" width="${barWidth}" height="2" rx="1"><title>Purchase 尚無進貨成本資料</title></rect><text class="admin-sales-axis-label" x="${center}" y="252" text-anchor="middle">${label}</text></g>`;
+      }).join('');
+      chart.innerHTML = `<div class="admin-live-chart" role="img" aria-label="Sales linked to real orders. Purchase has no cost data yet."><div class="admin-live-legend"><span class="admin-live-legend-sales">Sales ${money(salesTotal)}</span><span class="admin-live-legend-purchase">Purchase 尚無進貨成本資料</span></div>${sales.length ? `<div class="admin-sales-svg-scroll"><svg class="admin-sales-svg" viewBox="0 0 ${chartWidth} 270" aria-hidden="true">${gridLines}${bars}</svg></div>` : '<div class="admin-live-empty">目前沒有訂單銷售資料。</div>'}</div>`;
     };
     dashboardRangeState.salesRenderer = render;
     if (rangeSelect) {
@@ -178,7 +195,10 @@
       setText('[data-admin-summary="orders"]', scopedOrders.length);
       setText('[data-customer-percent="first"]', `${firstPercent}%`);
       setText('[data-customer-percent="return"]', `${100 - firstPercent}%`);
-      chart.innerHTML = `<div class="admin-customer-donut" style="--first-degree:${firstPercent * 3.6}deg"><span class="admin-customer-donut-label">${totalCustomers}<br>Customers</span></div>`;
+      const segments = totalCustomers
+        ? `<circle class="admin-customer-returning" cx="60" cy="60" r="42" pathLength="100"></circle><circle class="admin-customer-first" cx="60" cy="60" r="42" pathLength="100" stroke-dasharray="${firstPercent} ${100 - firstPercent}"></circle>`
+        : '';
+      chart.innerHTML = `<svg class="admin-customer-svg" viewBox="0 0 120 120" role="img" aria-label="${totalCustomers} customers: ${firstPercent}% first time and ${100 - firstPercent}% returning"><circle class="admin-customer-track" cx="60" cy="60" r="42"></circle>${segments}<text class="admin-customer-total" x="60" y="56" text-anchor="middle"><tspan x="60">${totalCustomers}</tspan><tspan class="admin-customer-caption" x="60" dy="15">Customers</tspan></text></svg>`;
     };
     dashboardRangeState.customerRenderer = render;
     if (rangeSelect) {
