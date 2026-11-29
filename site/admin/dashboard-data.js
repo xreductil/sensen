@@ -160,9 +160,20 @@
         const height = sales[index] ? Math.max(3, sales[index] / max * plotHeight) : 2;
         const y = baseline - height;
         const label = escapeHtml(point.label);
-        return `<g class="admin-sales-group"><rect class="admin-sales-bar" x="${center - barWidth - 2}" y="${y}" width="${barWidth}" height="${height}" rx="3"><title>Sales ${money(sales[index])}</title></rect><rect class="admin-purchase-bar" x="${center + 2}" y="${baseline - 2}" width="${barWidth}" height="2" rx="1"><title>Purchase 尚無進貨成本資料</title></rect><text class="admin-sales-axis-label" x="${center}" y="252" text-anchor="middle">${label}</text></g>`;
+        const salesTooltip = `${point.label} · Sales ${money(sales[index])}`;
+        const purchaseTooltip = `${point.label} · Purchase 尚無進貨成本資料`;
+        return `<g class="admin-sales-group"><rect class="admin-sales-bar" x="${center - barWidth - 2}" y="${y}" width="${barWidth}" height="${height}" rx="3" tabindex="0" data-sales-tooltip="${escapeHtml(salesTooltip)}"><title>${escapeHtml(salesTooltip)}</title></rect><rect class="admin-purchase-bar" x="${center + 2}" y="${baseline - 2}" width="${barWidth}" height="2" rx="1" tabindex="0" data-sales-tooltip="${escapeHtml(purchaseTooltip)}"><title>${escapeHtml(purchaseTooltip)}</title></rect><text class="admin-sales-axis-label" x="${center}" y="252" text-anchor="middle">${label}</text></g>`;
       }).join('');
-      chart.innerHTML = `<div class="admin-live-chart" role="img" aria-label="Sales linked to real orders. Purchase has no cost data yet."><div class="admin-live-legend"><span class="admin-live-legend-sales">Sales ${money(salesTotal)}</span><span class="admin-live-legend-purchase">Purchase 尚無進貨成本資料</span></div>${sales.length ? `<div class="admin-sales-svg-scroll"><svg class="admin-sales-svg" viewBox="0 0 ${chartWidth} 270" aria-hidden="true">${gridLines}${bars}</svg></div>` : '<div class="admin-live-empty">目前沒有訂單銷售資料。</div>'}</div>`;
+      chart.innerHTML = `<div class="admin-live-chart" role="group" aria-label="Sales linked to real orders. Purchase has no cost data yet."><div class="admin-live-legend"><span class="admin-live-legend-sales">Sales ${money(salesTotal)}</span><span class="admin-live-legend-purchase">Purchase 尚無進貨成本資料</span></div>${sales.length ? `<div class="admin-live-hover-value" data-sales-hover-value>將滑鼠移至柱狀圖查看數據</div><div class="admin-sales-svg-scroll"><svg class="admin-sales-svg" viewBox="0 0 ${chartWidth} 270" role="group" aria-label="Sales vs Purchase 柱狀圖">${gridLines}${bars}</svg></div>` : '<div class="admin-live-empty">目前沒有訂單銷售資料。</div>'}</div>`;
+      const hoverValue = chart.querySelector('[data-sales-hover-value]');
+      chart.querySelectorAll('[data-sales-tooltip]').forEach(bar => {
+        const show = () => { if (hoverValue) hoverValue.textContent = bar.dataset.salesTooltip || ''; };
+        const reset = () => { if (hoverValue) hoverValue.textContent = '將滑鼠移至柱狀圖查看數據'; };
+        bar.addEventListener('mouseenter', show);
+        bar.addEventListener('focus', show);
+        bar.addEventListener('mouseleave', reset);
+        bar.addEventListener('blur', reset);
+      });
     };
     dashboardRangeState.salesRenderer = render;
     if (rangeSelect) {

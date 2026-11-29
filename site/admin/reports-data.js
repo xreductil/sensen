@@ -97,11 +97,13 @@
       const currentHeight = current[index] ? Math.max(4, current[index] / max * plotHeight) : 2;
       const previousHeight = previous[index] ? Math.max(4, previous[index] / max * plotHeight) : 2;
       const currentX = showCurrentOnly ? center - barWidth / 2 : center - barWidth - 2;
-      const previousBar = showCurrentOnly ? '' : `<rect class="report-sales-bar-previous" x="${center + 2}" y="${baseline - previousHeight}" width="${barWidth}" height="${previousHeight}" rx="3"><title>${currentYear - 1} ${label} ${money(previous[index])}</title></rect>`;
-      return `<g><rect class="report-sales-bar-current" x="${currentX}" y="${baseline - currentHeight}" width="${barWidth}" height="${currentHeight}" rx="3"><title>${currentYear} ${label} ${money(current[index])}</title></rect>${previousBar}<text class="report-sales-axis-label" x="${center}" y="255" text-anchor="middle">${label}</text></g>`;
+      const currentTooltip = `${currentYear} 年 ${label} · ${money(current[index])}`;
+      const previousTooltip = `${currentYear - 1} 年 ${label} · ${money(previous[index])}`;
+      const previousBar = showCurrentOnly ? '' : `<rect class="report-sales-bar-previous" x="${center + 2}" y="${baseline - previousHeight}" width="${barWidth}" height="${previousHeight}" rx="3" tabindex="0" data-report-tooltip="${escapeHtml(previousTooltip)}"><title>${escapeHtml(previousTooltip)}</title></rect>`;
+      return `<g><rect class="report-sales-bar-current" x="${currentX}" y="${baseline - currentHeight}" width="${barWidth}" height="${currentHeight}" rx="3" tabindex="0" data-report-tooltip="${escapeHtml(currentTooltip)}"><title>${escapeHtml(currentTooltip)}</title></rect>${previousBar}<text class="report-sales-axis-label" x="${center}" y="255" text-anchor="middle">${label}</text></g>`;
     }).join('');
     chart.innerHTML = `
-      <div class="report-chart" role="img" aria-label="${currentYear} 年與 ${currentYear - 1} 年每月銷售比較圖">
+      <div class="report-chart" role="group" aria-label="${currentYear} 年與 ${currentYear - 1} 年每月銷售比較圖">
         <div class="report-chart-head">
           <div><div class="report-chart-total">${money(currentTotal)}</div><small class="text-secondary">${currentYear} 年銷售總額</small></div>
           <div class="report-chart-legend">
@@ -109,8 +111,18 @@
             ${showCurrentOnly ? '' : `<span class="report-chart-legend-previous">${currentYear - 1} 年 ${money(previousTotal)}</span>`}
           </div>
         </div>
-        <div class="report-chart-scroll"><svg class="report-sales-svg" viewBox="0 0 ${chartWidth} 270" aria-hidden="true">${gridLines}${bars}</svg></div>
+        <div class="report-chart-hover-value" data-report-hover-value>將滑鼠移至柱狀圖查看數據</div>
+        <div class="report-chart-scroll"><svg class="report-sales-svg" viewBox="0 0 ${chartWidth} 270" role="group" aria-label="銷售概況柱狀圖">${gridLines}${bars}</svg></div>
       </div>`;
+    const hoverValue = chart.querySelector('[data-report-hover-value]');
+    chart.querySelectorAll('[data-report-tooltip]').forEach(bar => {
+      const show = () => { if (hoverValue) hoverValue.textContent = bar.dataset.reportTooltip || ''; };
+      const reset = () => { if (hoverValue) hoverValue.textContent = '將滑鼠移至柱狀圖查看數據'; };
+      bar.addEventListener('mouseenter', show);
+      bar.addEventListener('focus', show);
+      bar.addEventListener('mouseleave', reset);
+      bar.addEventListener('blur', reset);
+    });
   };
   const renderTopProducts = (orders, products) => {
     const list = document.querySelector('[data-report-list="reports-top-products"]');

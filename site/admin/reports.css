@@ -59,6 +59,16 @@
   padding-bottom: .25rem;
 }
 
+.report-chart-hover-value {
+  min-height: 2rem;
+  padding: .4rem .65rem;
+  color: var(--bs-body-color, #171717);
+  background: var(--bs-tertiary-bg, #f5f5f5);
+  border-radius: .4rem;
+  font-size: .8rem;
+  font-weight: 600;
+}
+
 .report-sales-svg {
   display: block;
   width: 100%;
@@ -73,10 +83,22 @@
 
 .report-sales-bar-current {
   fill: #e66239;
+  cursor: pointer;
 }
 
 .report-sales-bar-previous {
   fill: #4faf7a;
+  cursor: pointer;
+}
+
+.report-sales-bar-current:hover,
+.report-sales-bar-current:focus,
+.report-sales-bar-previous:hover,
+.report-sales-bar-previous:focus {
+  opacity: .75;
+  outline: none;
+  stroke: var(--bs-body-color, #171717);
+  stroke-width: 1.5;
 }
 
 .report-sales-axis-label {
