@@ -9,6 +9,7 @@ const ALLOWED_CORS_ORIGINS = new Set([
   "https://sensen.com.tw",
 ]);
 const MAX_JSON_BODY_BYTES = 256 * 1024;
+const RATE_LIMIT_RETENTION_SECONDS = 24 * 60 * 60;
 
 const emailInternalToken = (env: Env) => String((env as unknown as Record<string, unknown>).EMAIL_INTERNAL_TOKEN || "").trim();
 const emailRequestHeaders = (env: Env) => ({
@@ -303,6 +304,11 @@ const responseHeaders = (request: Request, extra: Record<string, string> = {}) =
   const origin = request.headers.get("Origin");
   const headers: Record<string, string> = {
     "Content-Type": JSON_CONTENT_TYPE,
+    "Cache-Control": "no-store, max-age=0",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Accept, X-CSRF-Token",
     Vary: "Origin",
@@ -448,8 +454,8 @@ const requestClientAddress = (request: Request) => (
   || "unknown"
 );
 
-const allowRateLimit = async (env: Env, request: Request, bucket: string, limit: number, windowSeconds: number) => {
-  const rateKey = `${bucket}:${await sha256Hex(requestClientAddress(request))}`;
+const allowRateLimit = async (env: Env, request: Request, bucket: string, limit: number, windowSeconds: number, identity?: string) => {
+  const rateKey = `${bucket}:${await sha256Hex(identity || requestClientAddress(request))}`;
   const now = Math.floor(Date.now() / 1000);
   const row = await env.DB.prepare("SELECT request_count, window_started_at FROM public_rate_limits WHERE rate_key = ?1 LIMIT 1")
     .bind(rateKey).first<{ request_count: number; window_started_at: number }>();
@@ -467,6 +473,11 @@ const allowRateLimit = async (env: Env, request: Request, bucket: string, limit:
     `).bind(rateKey, now).run();
   }
   return true;
+};
+
+const cleanupPublicRateLimits = async (env: Env) => {
+  const cutoff = Math.floor(Date.now() / 1000) - RATE_LIMIT_RETENTION_SECONDS;
+  await env.DB.prepare("DELETE FROM public_rate_limits WHERE updated_at < ?1").bind(cutoff).run();
 };
 
 const mfaEncryptionKey = async (env: Env) => {
@@ -1494,6 +1505,10 @@ const imageResponse = async (request: Request, env: Env) => {
 };
 
 export default {
+  async scheduled(_controller, env, ctx): Promise<void> {
+    ctx.waitUntil(cleanupPublicRateLimits(env));
+  },
+
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -2422,10 +2437,14 @@ export default {
 
       if (url.pathname === "/api/login" && request.method === "POST") {
         const body = await parseBody(request);
-        if (!(await allowRateLimit(env, request, "login", 10, 15 * 60))) {
+        const login = String(body.login || body.email || "").trim().toLowerCase();
+        const ipAllowed = await allowRateLimit(env, request, "login", 10, 15 * 60);
+        const accountAllowed = login
+          ? await allowRateLimit(env, request, "login-account", 8, 15 * 60, login)
+          : true;
+        if (!ipAllowed || !accountAllowed) {
           return noStoreJson(request, { error: "登入嘗試次數過多，請 15 分鐘後再試。" }, 429);
         }
-        const login = String(body.login || body.email || "").trim().toLowerCase();
         const password = String(body.password || "");
         const user = await env.DB.prepare(`
           SELECT id, name, email, phone, role, password_salt, password_hash,
