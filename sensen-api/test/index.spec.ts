@@ -79,7 +79,7 @@ describe("sensen-api Worker", () => {
   it("rejects oversized JSON request bodies", async () => {
     const response = await SELF.fetch("https://example.com/api/search", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", origin: "https://sensen-three.vercel.app" },
       body: JSON.stringify({ query: "x".repeat(300 * 1024) }),
     });
 
@@ -96,6 +96,7 @@ describe("sensen-api Worker", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        origin: "https://sensen-three.vercel.app",
         cookie: "sensen_guest=cart-add-test-guest",
       },
       body: JSON.stringify({ productId: "cart-add-test-product", qty: 1 }),
@@ -105,6 +106,20 @@ describe("sensen-api Worker", () => {
     const cart = await response.json() as { items: Array<{ productId: string; qty: number }> };
     expect(cart.items).toHaveLength(1);
     expect(cart.items[0]).toMatchObject({ productId: "cart-add-test-product", qty: 1 });
+  });
+
+  it("rejects state-changing requests from untrusted origins", async () => {
+    const response = await SELF.fetch("https://example.com/api/cart/add", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://evil.example",
+      },
+      body: JSON.stringify({ productId: "cart-add-test-product", qty: 1 }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "請求來源未通過安全驗證，請重新整理頁面後再試。" });
   });
 
   it("returns a health response through the deployed Worker entrypoint", async () => {

@@ -10,6 +10,11 @@ const ALLOWED_CORS_ORIGINS = new Set([
 ]);
 const MAX_JSON_BODY_BYTES = 256 * 1024;
 const RATE_LIMIT_RETENTION_SECONDS = 24 * 60 * 60;
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const LINE_STATE_COOKIE = "sensen_line_state";
+const MAX_ADMIN_PAGE_SIZE = 100;
+const MAX_IMAGE_UPLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_IMAGE_FILES = 10;
 
 const emailInternalToken = (env: Env) => String((env as unknown as Record<string, unknown>).EMAIL_INTERNAL_TOKEN || "").trim();
 const emailRequestHeaders = (env: Env) => ({
@@ -388,6 +393,12 @@ const parseBody = async (request: Request) => {
 
 const textField = (value: unknown, maxLength: number) => String(value ?? "").trim().slice(0, maxLength);
 
+const readPagination = (url: URL, defaultPageSize = 50) => {
+  const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1));
+  const pageSize = Math.max(1, Math.min(MAX_ADMIN_PAGE_SIZE, Number.parseInt(url.searchParams.get("pageSize") || String(defaultPageSize), 10) || defaultPageSize));
+  return { page, pageSize, offset: (page - 1) * pageSize };
+};
+
 const getCookie = (request: Request, name: string) => {
   const cookie = request.headers.get("Cookie") || "";
   return cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`))?.[1] || "";
@@ -438,6 +449,7 @@ const base32Decode = (value: string) => {
 };
 
 const sha256Hex = async (value: string) => bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+const hashSessionToken = (token: string) => sha256Hex(token);
 
 const base64UrlEncode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
@@ -452,6 +464,22 @@ const requestClientAddress = (request: Request) => (
   request.headers.get("CF-Connecting-IP")
   || request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
   || "unknown"
+);
+
+const trustedRequestOrigin = (request: Request) => {
+  const origin = request.headers.get("Origin")?.trim();
+  if (origin) return ALLOWED_CORS_ORIGINS.has(origin);
+  const referer = request.headers.get("Referer")?.trim();
+  if (!referer) return false;
+  try {
+    return ALLOWED_CORS_ORIGINS.has(new URL(referer).origin);
+  } catch {
+    return false;
+  }
+};
+
+const csrfRequestAllowed = (request: Request) => (
+  !UNSAFE_METHODS.has(request.method) || trustedRequestOrigin(request)
 );
 
 const allowRateLimit = async (env: Env, request: Request, bucket: string, limit: number, windowSeconds: number, identity?: string) => {
@@ -475,9 +503,22 @@ const allowRateLimit = async (env: Env, request: Request, bucket: string, limit:
   return true;
 };
 
-const cleanupPublicRateLimits = async (env: Env) => {
-  const cutoff = Math.floor(Date.now() / 1000) - RATE_LIMIT_RETENTION_SECONDS;
-  await env.DB.prepare("DELETE FROM public_rate_limits WHERE updated_at < ?1").bind(cutoff).run();
+const clearRateLimit = async (env: Env, bucket: string, identity: string) => {
+  const rateKey = `${bucket}:${await sha256Hex(identity)}`;
+  await env.DB.prepare("DELETE FROM public_rate_limits WHERE rate_key = ?1").bind(rateKey).run();
+};
+
+const cleanupScheduledData = async (env: Env) => {
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(now),
+    env.DB.prepare("DELETE FROM cart_items WHERE updated_at < datetime('now', '-90 days')"),
+    env.DB.prepare("DELETE FROM line_login_states WHERE created_at < datetime('now', '-10 minutes')"),
+    env.DB.prepare("DELETE FROM admin_mfa_attempts WHERE window_started_at < datetime('now', '-1 day')"),
+    env.DB.prepare("DELETE FROM engagement_records WHERE record_type = 'search' AND created_at < datetime('now', '-90 days')"),
+    env.DB.prepare("DELETE FROM engagement_records WHERE record_type IN ('message', 'reservation', 'subscriber') AND created_at < datetime('now', '-730 days')"),
+    env.DB.prepare("DELETE FROM public_rate_limits WHERE updated_at < ?1").bind(now - RATE_LIMIT_RETENTION_SECONDS),
+  ]);
 };
 
 const mfaEncryptionKey = async (env: Env) => {
@@ -643,6 +684,13 @@ const sessionCookieHeader = (request: Request, sessionToken: string) => {
   return `${SESSION_COOKIE}=${encodeURIComponent(sessionToken)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax${secureCookie}`;
 };
 
+const lineStateCookieHeader = (request: Request, state: string) => {
+  const secureCookie = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${LINE_STATE_COOKIE}=${encodeURIComponent(state)}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax${secureCookie}`;
+};
+
+const clearLineStateCookieHeader = (request: Request) => lineStateCookieHeader(request, "").replace("Max-Age=600", "Max-Age=0");
+
 const base64FromBytes = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 
 const linePayAuthorization = async (channelSecret: string, message: string) => {
@@ -735,13 +783,14 @@ const verifyPassword = async (password: string, user: UserRow) => {
 const getSessionUser = async (env: Env, request: Request) => {
   const token = getCookie(request, SESSION_COOKIE);
   if (!token) return null;
+  const tokenHash = await hashSessionToken(token);
   return env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.phone, u.line_user_id, u.line_display_name, u.line_picture_url, u.line_status_message, u.role, u.password_salt, u.password_hash
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.token = ?1
       AND s.expires_at > unixepoch()
-  `).bind(token).first<UserRow>();
+  `).bind(tokenHash).first<UserRow>();
 };
 
 const publicUser = (user: UserRow) => ({
@@ -1506,7 +1555,9 @@ const imageResponse = async (request: Request, env: Env) => {
 
 export default {
   async scheduled(_controller, env, ctx): Promise<void> {
-    ctx.waitUntil(cleanupPublicRateLimits(env));
+    ctx.waitUntil(cleanupScheduledData(env).catch(error => {
+      console.error("Scheduled data cleanup failed", error instanceof Error ? error.message : error);
+    }));
   },
 
   async fetch(request, env): Promise<Response> {
@@ -1514,6 +1565,10 @@ export default {
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: responseHeaders(request) });
+    }
+
+    if (!csrfRequestAllowed(request)) {
+      return json(request, { error: "請求來源未通過安全驗證，請重新整理頁面後再試。" }, 403);
     }
 
     try {
@@ -1557,13 +1612,19 @@ export default {
           prompt: "consent",
           bot_prompt: "aggressive",
         }).toString();
-        return Response.redirect(authorizationUrl.toString(), 302);
+        const response = Response.redirect(authorizationUrl.toString(), 302);
+        response.headers.set("Cache-Control", "no-store, max-age=0");
+        response.headers.append("Set-Cookie", lineStateCookieHeader(request, state));
+        return response;
       }
 
       if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
         const config = lineLoginConfig(env);
         const state = String(url.searchParams.get("state") || "").trim();
+        const stateCookie = getCookie(request, LINE_STATE_COOKIE);
         const stateRow = state
+          && stateCookie
+          && secureStringEqual(state, stateCookie)
           ? await env.DB.prepare(`
               SELECT state, nonce, return_to
               FROM line_login_states
@@ -1719,9 +1780,10 @@ export default {
         }
 
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(sessionToken, user.id, sessionExpiresAt()).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt()).run();
         const redirectUrl = lineLoginResultUrl(config.siteOrigin, safeAccountReturnPath(stateRow.return_to), "line_success", "1");
         const headers = new Headers({ Location: redirectUrl, "Cache-Control": "no-store, max-age=0" });
+        headers.append("Set-Cookie", clearLineStateCookieHeader(request));
         headers.append("Set-Cookie", sessionCookieHeader(request, sessionToken));
         return new Response(null, { status: 302, headers });
       }
@@ -1922,10 +1984,17 @@ export default {
         }
 
         if (url.pathname === "/api/admin/images" && request.method === "POST") {
+          const declaredLength = Number(request.headers.get("content-length") || 0);
+          if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_UPLOAD_BYTES) {
+            return json(request, { error: "圖片上傳總容量不可超過 16 MB。" }, 413);
+          }
           const form = await request.formData();
           const files = form.getAll("image").filter((value): value is File => value instanceof File && value.size > 0);
           if (!files.length) {
             return json(request, { error: "請選擇圖片檔案。" }, 400);
+          }
+          if (files.length > MAX_IMAGE_FILES || files.reduce((total, file) => total + file.size, 0) > MAX_IMAGE_UPLOAD_BYTES) {
+            return json(request, { error: "圖片上傳最多 10 張，總容量不可超過 16 MB。" }, 413);
           }
           const extensions: Record<string, string> = {
             "image/avif": "avif",
@@ -2188,12 +2257,15 @@ export default {
         }
 
         if (url.pathname === "/api/admin/orders" && request.method === "GET") {
+          const pagination = readPagination(url);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM orders").first<{ count: number }>();
           const result = await env.DB.prepare(`
             SELECT o.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone
             FROM orders o
             LEFT JOIN users u ON u.id = o.user_id
             ORDER BY o.created_at DESC
-          `).all<Record<string, unknown>>();
+            LIMIT ?1 OFFSET ?2
+          `).bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
           const orders = [];
           for (const row of result.results) {
             const items = await env.DB.prepare(`
@@ -2207,7 +2279,15 @@ export default {
             `).bind(row.id).all<Record<string, unknown>>();
             orders.push(orderFromRow(row, items.results.map(adminOrderItemFromRow)));
           }
-          return json(request, { orders });
+          return json(request, {
+            orders,
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/orders/status" && request.method === "PATCH") {
@@ -2269,6 +2349,8 @@ export default {
               orders: orders.results.map(order => ({ ...order, createdAt: utcDateString(order.createdAt) })),
             });
           }
+          const pagination = readPagination(url);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM users WHERE role IS NULL OR role != 'admin'").first<{ count: number }>();
           const result = await env.DB.prepare(`
             SELECT u.id, u.name, u.email, u.phone,
               a.full_name AS address_name, a.address, a.city, a.zip,
@@ -2277,23 +2359,46 @@ export default {
             LEFT JOIN user_addresses a ON a.id = (SELECT id FROM user_addresses WHERE user_id = u.id ORDER BY is_default DESC, id ASC LIMIT 1)
             LEFT JOIN orders o ON o.user_id = u.id
             GROUP BY u.id ORDER BY u.created_at DESC
-          `).all<Record<string, unknown>>();
-          return json(request, { customers: result.results.map(row => ({
+            LIMIT ?1 OFFSET ?2
+          `).bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
+          return json(request, {
+            customers: result.results.map(row => ({
             id: row.id, name: row.name || "", email: row.email || "", phone: row.phone || "",
             address: row.address ? { fullName: row.address_name || row.name || "", address: row.address, city: row.city || "", zip: row.zip || "" } : null,
             orderCount: Number(row.orderCount || 0), totalSpent: Number(row.totalSpent || 0),
-          })) });
+            })),
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/engagement" && request.method === "GET") {
-          const result = await env.DB.prepare("SELECT id, record_type, payload_json, created_at, updated_at FROM engagement_records ORDER BY created_at DESC").all<Record<string, unknown>>();
+          const pagination = readPagination(url, 100);
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM engagement_records").first<{ count: number }>();
+          const result = await env.DB.prepare(`
+            SELECT id, record_type, payload_json, created_at, updated_at
+            FROM engagement_records ORDER BY created_at DESC
+            LIMIT ?1 OFFSET ?2
+          `).bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
           const grouped: Record<string, Record<string, unknown>[]> = { reservations: [], messages: [], subscribers: [], searches: [] };
           const groupName: Record<string, string> = { reservation: "reservations", message: "messages", subscriber: "subscribers", search: "searches" };
           for (const row of result.results) {
             const group = groupName[String(row.record_type)] || "messages";
             grouped[group].push({ id: row.id, ...parseJson<Record<string, unknown>>(String(row.payload_json || ""), {}), createdAt: row.created_at, updatedAt: row.updated_at });
           }
-          return json(request, grouped);
+          return json(request, {
+            ...grouped,
+            pagination: {
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              total: Number(total?.count || 0),
+              totalPages: Math.ceil(Number(total?.count || 0) / pagination.pageSize),
+            },
+          });
         }
 
         if (url.pathname === "/api/admin/summary" && request.method === "GET") {
@@ -2413,12 +2518,12 @@ export default {
           return noStoreJson(request, { error: "註冊嘗試次數過多，請稍後再試。" }, 429);
         }
         const sessionUser = await getSessionUser(env, request);
-        const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
+        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
         const password = String(body.password || "");
-        const name = String(body.name || email.split("@")[0] || "Customer").trim();
-        const phone = String(body.phone || "").trim();
-        if (!/^\S+@\S+\.\S+/.test(email) || password.length < 6) {
-          return json(request, { error: "請填寫有效的 Email 與密碼。" }, 400);
+        const name = textField(body.name || email.split("@")[0] || "Customer", 120);
+        const phone = textField(body.phone, 50);
+        if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 12 || password.length > 128) {
+          return json(request, { error: "請填寫有效的 Email 與至少 12 碼密碼。" }, 400);
         }
         const existing = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 LIMIT 1").bind(email).first<{ id: number }>();
         if (existing) return json(request, { error: "此 Email 已註冊。" }, 409);
@@ -2430,7 +2535,7 @@ export default {
         `).bind(name, email, phone, credentials.salt, credentials.hash).run();
         const userId = Number(inserted.meta.last_row_id);
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(sessionToken, userId, sessionExpiresAt()).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), userId, sessionExpiresAt()).run();
         const user = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(userId).first<UserRow>();
         return json(request, { user: user ? publicUser(user) : null }, 201, undefined, sessionToken);
       }
@@ -2439,10 +2544,7 @@ export default {
         const body = await parseBody(request);
         const login = String(body.login || body.email || "").trim().toLowerCase();
         const ipAllowed = await allowRateLimit(env, request, "login", 10, 15 * 60);
-        const accountAllowed = login
-          ? await allowRateLimit(env, request, "login-account", 8, 15 * 60, login)
-          : true;
-        if (!ipAllowed || !accountAllowed) {
+        if (!ipAllowed) {
           return noStoreJson(request, { error: "登入嘗試次數過多，請 15 分鐘後再試。" }, 429);
         }
         const password = String(body.password || "");
@@ -2453,6 +2555,13 @@ export default {
           WHERE lower(email) = ?1 OR lower(name) = ?1
           LIMIT 1
         `).bind(login).first<UserRow>();
+        const accountRateIdentity = user ? `${user.id}:${requestClientAddress(request)}` : "";
+        const accountAllowed = user
+          ? await allowRateLimit(env, request, "login-account", 8, 15 * 60, accountRateIdentity)
+          : true;
+        if (!accountAllowed) {
+          return noStoreJson(request, { error: "登入嘗試次數過多，請 15 分鐘後再試。" }, 429);
+        }
         if (!user || !(await verifyPassword(password, user))) {
           return noStoreJson(request, { error: "帳號或密碼錯誤。" }, 401);
         }
@@ -2522,14 +2631,15 @@ export default {
             }
           }
         }
+        if (accountRateIdentity) await clearRateLimit(env, "login-account", accountRateIdentity);
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(sessionToken, user.id, sessionExpiresAt()).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt()).run();
         return noStoreJson(request, { user: publicUser(user) }, 200, undefined, sessionToken);
       }
 
       if (url.pathname === "/api/logout" && request.method === "POST") {
         const token = getCookie(request, SESSION_COOKIE);
-        if (token) await env.DB.prepare("DELETE FROM sessions WHERE token = ?1").bind(token).run();
+        if (token) await env.DB.prepare("DELETE FROM sessions WHERE token = ?1").bind(await hashSessionToken(token)).run();
         return json(request, { ok: true }, 200, undefined, "");
       }
 
@@ -2551,16 +2661,25 @@ export default {
         const user = await getSessionUser(env, request);
         if (!user) return json(request, { error: "尚未登入。" }, 401);
         const body = await parseBody(request);
-        const email = String(body.email || user.email || "").trim().toLowerCase();
-        const name = String(body.name || user.name || "").trim();
-        const phone = String(body.phone || "").trim();
-        if (!email || !email.includes("@")) return json(request, { error: "請填寫有效的 Email。" }, 400);
+        const email = textField(body.email || user.email || "", 254).toLowerCase();
+        const name = textField(body.name || user.name || "", 120);
+        const phone = textField(body.phone, 50);
+        if (!/^\S+@\S+\.\S+$/.test(email)) return json(request, { error: "請填寫有效的 Email。" }, 400);
         const duplicate = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 AND id != ?2 LIMIT 1").bind(email, user.id).first<{ id: number }>();
         if (duplicate) return json(request, { error: "此 Email 已被其他會員使用。" }, 409);
         let salt = user.password_salt;
         let hash = user.password_hash;
-        if (body.password) {
-          const credentials = await createPasswordHash(String(body.password));
+        const passwordChangeRequested = Object.prototype.hasOwnProperty.call(body, "password");
+        if (passwordChangeRequested) {
+          const currentPassword = String(body.currentPassword || "");
+          const nextPassword = String(body.password || "");
+          if (nextPassword.length < 12 || nextPassword.length > 128) {
+            return json(request, { error: "新密碼長度需介於 12 至 128 碼。" }, 400);
+          }
+          if (!currentPassword || !(await verifyPassword(currentPassword, user))) {
+            return json(request, { error: "目前密碼錯誤，無法修改密碼。" }, 403);
+          }
+          const credentials = await createPasswordHash(nextPassword);
           salt = credentials.salt;
           hash = credentials.hash;
         }
@@ -2569,8 +2688,15 @@ export default {
           SET name = ?1, email = ?2, phone = ?3, password_salt = ?4, password_hash = ?5, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?6
         `).bind(name, email, phone, salt, hash, user.id).run();
+        let rotatedSessionToken = "";
+        if (passwordChangeRequested) {
+          await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
+          rotatedSessionToken = randomToken();
+          await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)")
+            .bind(await hashSessionToken(rotatedSessionToken), user.id, sessionExpiresAt()).run();
+        }
         const updated = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(user.id).first<UserRow>();
-        return json(request, { user: updated ? publicUser(updated) : null });
+        return json(request, { user: updated ? publicUser(updated) : null }, 200, undefined, passwordChangeRequested ? rotatedSessionToken : undefined);
       }
 
       if (url.pathname === "/api/address" && request.method === "PUT") {
@@ -2578,11 +2704,11 @@ export default {
         if (!user) return json(request, { error: "請先登入。" }, 401);
         const body = await parseBody(request);
         const values = [
-          String(body.fullName || "").trim(),
-          String(body.phone || "").trim(),
-          String(body.address || "").trim(),
-          String(body.city || "").trim(),
-          String(body.zip || "").trim(),
+          textField(body.fullName, 120),
+          textField(body.phone, 50),
+          textField(body.address, 500),
+          textField(body.city, 100),
+          textField(body.zip, 20),
         ];
         const existing = await env.DB.prepare("SELECT id FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1").bind(user.id).first<{ id: number }>();
         if (existing) {
@@ -2650,7 +2776,7 @@ export default {
         if (!["pickup", "frozen"].includes(shippingMethod)) {
           return json(request, { error: "物流方式無效。" }, 400);
         }
-        const fulfillmentDate = String(body.fulfillmentDate || "").trim();
+        const fulfillmentDate = textField(body.fulfillmentDate, 32);
         const requestedAddress = body.shippingAddress && typeof body.shippingAddress === "object"
           ? body.shippingAddress as Record<string, unknown>
           : {};
@@ -2658,14 +2784,16 @@ export default {
           ? await env.DB.prepare("SELECT full_name AS fullName, phone, address, city, zip FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1").bind(sessionUser.id).first<Record<string, unknown>>()
           : null;
         const shippingAddress = { ...(savedAddress || {}), ...requestedAddress };
-        const name = String(shippingAddress.fullName || sessionUser?.name || body.name || "").trim();
-        const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
-        const phone = String(shippingAddress.phone || sessionUser?.phone || body.phone || "").trim();
-        const address = String(shippingAddress.address || "").trim();
-        if (!name || !email || !phone || !fulfillmentDate) {
+        const name = textField(shippingAddress.fullName || sessionUser?.name || body.name, 120);
+        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
+        const phone = textField(shippingAddress.phone || sessionUser?.phone || body.phone, 50);
+        const address = textField(shippingAddress.address, 500);
+        const city = textField(shippingAddress.city, 100);
+        const zip = textField(shippingAddress.zip, 20);
+        if (!name || !/^\S+@\S+\.\S+$/.test(email) || !phone || !fulfillmentDate) {
           return json(request, { error: "請填寫姓名、電子信箱、電話與取貨／配送日期。" }, 400);
         }
-        if (shippingMethod !== "pickup" && (!address || !String(shippingAddress.city || "").trim() || !String(shippingAddress.zip || "").trim())) {
+        if (shippingMethod !== "pickup" && (!address || !city || !zip)) {
           return json(request, { error: "宅配訂單請填寫地址、縣市與郵遞區號。" }, 400);
         }
 
@@ -2677,8 +2805,8 @@ export default {
           fullName: name,
           phone,
           address,
-          city: String(shippingAddress.city || "").trim(),
-          zip: String(shippingAddress.zip || "").trim(),
+          city,
+          zip,
         });
 
         await env.DB.prepare(`
@@ -2697,7 +2825,7 @@ export default {
           shippingMethod,
           addressJson,
           fulfillmentDate,
-          String(body.customerNote || "").trim(),
+          textField(body.customerNote, 2000),
           shippingFee,
           discount,
         ).run();
@@ -2715,8 +2843,8 @@ export default {
             UPDATE users SET name = ?1, phone = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3
           `).bind(name, phone, sessionUser.id).run();
 
-          const city = String(shippingAddress.city || "").trim();
-          const zip = String(shippingAddress.zip || "").trim();
+          const city = textField(shippingAddress.city, 100);
+          const zip = textField(shippingAddress.zip, 20);
           if (address || city || zip) {
             const existingAddress = await env.DB.prepare(`
               SELECT id FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1
