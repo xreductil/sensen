@@ -31,3 +31,27 @@
   font-size: .95rem;
   letter-spacing: .08em;
 }
+
+.admin-mfa-qr-wrap {
+  display: grid;
+  justify-items: center;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(230, 98, 57, .18);
+}
+
+.admin-mfa-qr {
+  display: grid;
+  place-items: center;
+  width: min(100%, 13rem);
+  min-height: 13rem;
+  padding: .75rem;
+  background: #fff;
+  border-radius: .5rem;
+}
+
+.admin-mfa-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}

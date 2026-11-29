@@ -19,6 +19,8 @@
   const setup = document.querySelector('[data-admin-mfa-setup]');
   const account = document.querySelector('[data-admin-mfa-account]');
   const secret = document.querySelector('[data-admin-mfa-secret]');
+  const qrWrap = document.querySelector('[data-admin-mfa-qr-wrap]');
+  const qr = document.querySelector('[data-admin-mfa-qr]');
   const submit = document.querySelector('[data-admin-signin-submit]');
   const copy = document.querySelector('[data-admin-mfa-copy]');
   const error = document.createElement('p');
@@ -29,6 +31,19 @@
   const state = { phase: 'password', login: '', password: '', setupToken: '' };
 
   const showError = (message = '') => { error.textContent = message; };
+  const renderQr = (uri) => {
+    if (!uri || !window.qrcode || !qr || !qrWrap) return;
+    try {
+      const generator = window.qrcode(0, 'M');
+      generator.addData(uri, 'Byte');
+      generator.make();
+      qr.innerHTML = generator.createSvgTag({ cellSize: 5, margin: 4, scalable: true });
+      qrWrap.hidden = false;
+    } catch {
+      qr.innerHTML = '';
+      qrWrap.hidden = true;
+    }
+  };
   const showMfa = (data) => {
     state.phase = 'mfa';
     submit.disabled = false;
@@ -39,10 +54,12 @@
       setup.hidden = false;
       account.textContent = data.account || state.login;
       secret.textContent = data.secret || '';
+      renderQr(data.otpauthUri);
       submit.textContent = '完成設定並登入';
     } else {
       state.setupToken = '';
       setup.hidden = true;
+      if (qrWrap) qrWrap.hidden = true;
       submit.textContent = '驗證並登入';
     }
     code.focus();

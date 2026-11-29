@@ -61,6 +61,10 @@
               <span>設定金鑰</span>
               <div class="admin-mfa-secret-row"><code data-admin-mfa-secret></code><button type="button" class="btn btn-sm btn-outline-secondary" data-admin-mfa-copy>複製</button></div>
             </div>
+            <div class="admin-mfa-qr-wrap" data-admin-mfa-qr-wrap hidden>
+              <div class="admin-mfa-qr" data-admin-mfa-qr aria-label="Microsoft Authenticator 綁定 QR Code"></div>
+              <p class="small text-muted mt-2 mb-0">也可以使用 Microsoft Authenticator 掃描 QR Code 綁定。</p>
+            </div>
             <p class="small text-muted mt-2 mb-3">金鑰只會在這次設定流程中顯示，請勿提供給他人。</p>
           </div>
           <div class="mb-3">
@@ -93,6 +97,7 @@
 
 <script src="./assets/zh-admin.js?v=sensen-20260814"></script>
 <script src="./password-toggle.js"></script>
+<script src="./qrcode-generator.js"></script>
 <script src="./admin-signin-mfa.js"></script>
 </body>
 
