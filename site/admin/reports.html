@@ -14,6 +14,7 @@
 
   <script type="module" src="./assets/js/main-CnSylLUz.js"></script>
   <link rel="stylesheet" href="./assets/css/main-CM9hUMvt.css">
+  <link rel="stylesheet" href="./reports.css?v=sensen-20261130-reports-1">
 
   <link rel="icon" type="image/jpeg" href="/assets/images/sensen-favicon.jpg">
   <link rel="apple-touch-icon" href="/assets/images/sensen-favicon.jpg">
@@ -202,19 +203,19 @@
                   <h2 class="mb-0 fs-5">Sales Overview</h2>
 
                 </div>
-                 <div class="controls">
-        <button id="btn-random" class="btn btn-light btn-sm">Refresh Data</button>
-        <button id="btn-update" class="btn btn-primary btn-sm">Show This Year Only</button>
-      </div>
+                <div class="controls d-flex flex-wrap gap-2">
+                  <button id="btn-random" class="btn btn-light btn-sm" type="button">重新整理資料</button>
+                  <button id="btn-update" class="btn btn-primary btn-sm" type="button">只看今年</button>
+                </div>
               </div>
 
-              <!-- Chart placeholder: replace with canvas or chart container when integrating chart library -->
-
-                <div id="salesChart"></div>
+              <div id="salesOverviewChart" aria-live="polite">
+                <div class="report-state">正在載入銷售資料…</div>
+              </div>
 
 
               <div class="d-flex justify-content-end">
-                <a href="#" class="small">View detailed report</a>
+                <span class="small text-secondary" data-report-chart-status>資料來自有效訂單</span>
               </div>
             </div>
           </div>
@@ -382,6 +383,7 @@
 
 <script src="./admin-navigation.js?v=20260918-order-notifications"></script>
 <script src="./assets/zh-admin.js?v=sensen-20260814"></script>
+<script type="module" src="./reports-data.js?v=sensen-20261130-reports-2"></script>
 </body>
 
 </html>
