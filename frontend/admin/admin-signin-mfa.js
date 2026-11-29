@@ -31,6 +31,7 @@
   const showError = (message = '') => { error.textContent = message; };
   const showMfa = (data) => {
     state.phase = 'mfa';
+    submit.disabled = false;
     panel.hidden = false;
     code.required = true;
     if (data.mfaSetupRequired) {
