@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at INTEGER,
 
     FOREIGN KEY (user_id)
         REFERENCES users(id)
@@ -18,6 +19,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user
 ON sessions(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_expiry
+ON sessions(expires_at);
 
 -- Existing local users keep the PBKDF2 credentials imported into legacy_records.
 UPDATE users

@@ -1,11 +1,30 @@
 import nodemailer from "nodemailer";
+import { timingSafeEqual } from "node:crypto";
 
-const json = (response, body, status = 200) => response.status(status).json(body);
+const json = (response, body, status = 200) => {
+  response.setHeader("Cache-Control", "no-store, max-age=0");
+  return response.status(status).json(body);
+};
 
 const text = value => String(value ?? "").trim();
+const sameSecret = (left, right) => {
+  const leftBytes = Buffer.from(left);
+  const rightBytes = Buffer.from(right);
+  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
+};
 
 export default async function handler(request, response) {
   if (request.method !== "POST") return json(response, { error: "只接受 POST 請求。" }, 405);
+
+  const internalToken = text(process.env.EMAIL_INTERNAL_TOKEN);
+  const authorization = text(request.headers.authorization);
+  if (!internalToken) return json(response, { error: "寄信服務尚未完成安全設定。" }, 503);
+  if (!authorization.startsWith("Bearer ") || !sameSecret(authorization.slice(7), internalToken)) {
+    return json(response, { error: "未授權的寄信請求。" }, 401);
+  }
+  if (Number(request.headers["content-length"] || 0) > 32 * 1024) {
+    return json(response, { error: "郵件內容過大。" }, 413);
+  }
 
   const smtpUser = text(process.env.SMTP_USER);
   const smtpPass = text(process.env.SMTP_PASS);
@@ -18,15 +37,19 @@ export default async function handler(request, response) {
   const type = text(body.type);
   const isOrderStatus = type === "order_status";
   const isOrderCreated = type === "order_created";
+  const isContact = type === "contact";
+  if (!isOrderStatus && !isOrderCreated && !isContact) {
+    return json(response, { error: "不支援的寄信類型。" }, 400);
+  }
   if (!smtpUser || !smtpPass || (!mailTo && !isOrderStatus)) {
     return json(response, { error: "寄信服務尚未完成環境變數設定。" }, 503);
   }
 
-  const name = text(body.name);
-  const email = text(body.email).toLowerCase();
-  const phone = text(body.phone);
-  const subject = text(body.subject) || "網站聯絡通知";
-  const message = text(body.message);
+  const name = text(body.name).slice(0, 120);
+  const email = text(body.email).toLowerCase().slice(0, 254);
+  const phone = text(body.phone).slice(0, 50);
+  const subject = (text(body.subject) || "網站聯絡通知").slice(0, 200);
+  const message = text(body.message).slice(0, 10000);
   if (!name || !message || !/^\S+@\S+\.\S+$/.test(email)) {
     return json(response, { error: "請填寫姓名、有效 Email 與訊息內容。" }, 400);
   }

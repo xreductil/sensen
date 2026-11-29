@@ -8,3 +8,6 @@ node_modules/
 /sensen/
 .vercel
 .env*
+.wrangler/
+sensen-backend/data/db.json
+sensen-api/tmp-local-import.sql

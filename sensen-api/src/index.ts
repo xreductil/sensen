@@ -2,8 +2,17 @@ const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 const GUEST_COOKIE = "sensen_guest";
 const SESSION_COOKIE = "sensen_session";
 const VERCEL_EMAIL_ENDPOINT = "https://sensen-three.vercel.app/api/send-email";
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
-const sendOrderCompletionEmail = async (row: Record<string, unknown>, items: Record<string, unknown>[]) => {
+const emailInternalToken = (env: Env) => String((env as unknown as Record<string, unknown>).EMAIL_INTERNAL_TOKEN || "").trim();
+const emailRequestHeaders = (env: Env) => ({
+  "content-type": "application/json",
+  accept: "application/json",
+  authorization: `Bearer ${emailInternalToken(env)}`,
+});
+const sessionExpiresAt = () => Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
+
+const sendOrderCompletionEmail = async (env: Env, row: Record<string, unknown>, items: Record<string, unknown>[]) => {
   const recipient = String(row.customer_email || row.user_email || "").trim().toLowerCase();
   if (!/^\S+@\S+\.\S+$/.test(recipient)) return { status: "not_requested", recipient };
   const customerName = String(row.customer_name || row.user_name || "會員").trim();
@@ -23,7 +32,7 @@ const sendOrderCompletionEmail = async (row: Record<string, unknown>, items: Rec
   try {
     const response = await fetch(VERCEL_EMAIL_ENDPOINT, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: emailRequestHeaders(env),
       body: JSON.stringify({ type: "order_status", name: customerName, email: recipient, subject: `您的訂單 ${orderNumber} 已完成`, message }),
       signal: controller.signal,
     });
@@ -40,7 +49,7 @@ const sendOrderCompletionEmail = async (row: Record<string, unknown>, items: Rec
   }
 };
 
-const sendOrderCreatedEmail = async (row: Record<string, unknown>, items: Record<string, unknown>[]) => {
+const sendOrderCreatedEmail = async (env: Env, row: Record<string, unknown>, items: Record<string, unknown>[]) => {
   const recipient = String(row.customer_email || row.user_email || "").trim().toLowerCase();
   if (!/^\S+@\S+\.\S+$/.test(recipient)) return { status: "not_requested", recipient };
   const customerName = String(row.customer_name || row.user_name || "會員").trim();
@@ -77,7 +86,7 @@ const sendOrderCreatedEmail = async (row: Record<string, unknown>, items: Record
   try {
     const response = await fetch(VERCEL_EMAIL_ENDPOINT, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: emailRequestHeaders(env),
       body: JSON.stringify({
         type: "order_created",
         name: customerName,
@@ -386,6 +395,33 @@ const base64UrlDecode = (value: string) => {
   return Uint8Array.from(binary, character => character.charCodeAt(0));
 };
 
+const requestClientAddress = (request: Request) => (
+  request.headers.get("CF-Connecting-IP")
+  || request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
+  || "unknown"
+);
+
+const allowRateLimit = async (env: Env, request: Request, bucket: string, limit: number, windowSeconds: number) => {
+  const rateKey = `${bucket}:${await sha256Hex(requestClientAddress(request))}`;
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare("SELECT request_count, window_started_at FROM public_rate_limits WHERE rate_key = ?1 LIMIT 1")
+    .bind(rateKey).first<{ request_count: number; window_started_at: number }>();
+  const windowStartedAt = Number(row?.window_started_at || 0);
+  const activeWindow = windowStartedAt > 0 && now - windowStartedAt < windowSeconds;
+  if (activeWindow && Number(row?.request_count || 0) >= limit) return false;
+  if (activeWindow) {
+    await env.DB.prepare("UPDATE public_rate_limits SET request_count = request_count + 1, updated_at = ?1 WHERE rate_key = ?2")
+      .bind(now, rateKey).run();
+  } else {
+    await env.DB.prepare(`
+      INSERT INTO public_rate_limits (rate_key, request_count, window_started_at, updated_at)
+      VALUES (?1, 1, ?2, ?2)
+      ON CONFLICT(rate_key) DO UPDATE SET request_count = 1, window_started_at = excluded.window_started_at, updated_at = excluded.updated_at
+    `).bind(rateKey, now).run();
+  }
+  return true;
+};
+
 const mfaEncryptionKey = async (env: Env) => {
   const configuredSecret = String((env as unknown as Record<string, unknown>).MFA_ENCRYPTION_KEY || "").trim();
   if (!configuredSecret) throw new Error("MFA_ENCRYPTION_KEY is not configured.");
@@ -646,6 +682,7 @@ const getSessionUser = async (env: Env, request: Request) => {
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.token = ?1
+      AND s.expires_at > unixepoch()
   `).bind(token).first<UserRow>();
 };
 
@@ -1620,7 +1657,7 @@ export default {
         }
 
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id) VALUES (?1, ?2)").bind(sessionToken, user.id).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(sessionToken, user.id, sessionExpiresAt()).run();
         const redirectUrl = lineLoginResultUrl(config.siteOrigin, safeAccountReturnPath(stateRow.return_to), "line_success", "1");
         const headers = new Headers({ Location: redirectUrl, "Cache-Control": "no-store, max-age=0" });
         headers.append("Set-Cookie", sessionCookieHeader(request, sessionToken));
@@ -1667,6 +1704,10 @@ export default {
       if (url.pathname === "/api/contact" && request.method === "POST") {
         const body = await parseBody(request);
         const sessionUser = await getSessionUser(env, request);
+        if (!emailInternalToken(env)) return json(request, { error: "寄信服務尚未完成安全設定。" }, 503);
+        if (!(await allowRateLimit(env, request, "contact", 5, 15 * 60))) {
+          return json(request, { error: "送出次數過多，請稍後再試。" }, 429);
+        }
         const name = String(body.name || "").trim();
         const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
         const phone = String(body.phone || "").trim();
@@ -1681,8 +1722,8 @@ export default {
         const emailTimeout = setTimeout(() => emailController.abort(), 5000);
         const notification = await fetch(VERCEL_EMAIL_ENDPOINT, {
           method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ name, email, phone, subject, message }),
+          headers: emailRequestHeaders(env),
+          body: JSON.stringify({ type: "contact", name, email, phone, subject, message }),
           signal: emailController.signal,
         }).catch(error => {
           console.error("Vercel email notification failed", error instanceof Error ? error.message : error);
@@ -2122,7 +2163,7 @@ export default {
           `).bind(existing.id).all<Record<string, unknown>>();
           const pointReward = status === "completed" && row ? await awardCompletedOrderPoints(env, row) : null;
           const completionNotification = status === "completed" && String(existing.status || "").toLowerCase() !== "completed"
-            ? await sendOrderCompletionEmail(row || {}, items.results.map(adminOrderItemFromRow))
+            ? await sendOrderCompletionEmail(env, row || {}, items.results.map(adminOrderItemFromRow))
             : { status: "not_requested", recipient: row?.customer_email || row?.user_email || "" };
           return json(request, {
             order: row ? {
@@ -2283,6 +2324,9 @@ export default {
 
       if (url.pathname === "/api/register" && request.method === "POST") {
         const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "register", 5, 15 * 60))) {
+          return noStoreJson(request, { error: "註冊嘗試次數過多，請稍後再試。" }, 429);
+        }
         const sessionUser = await getSessionUser(env, request);
         const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
         const password = String(body.password || "");
@@ -2301,13 +2345,16 @@ export default {
         `).bind(name, email, phone, credentials.salt, credentials.hash).run();
         const userId = Number(inserted.meta.last_row_id);
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id) VALUES (?1, ?2)").bind(sessionToken, userId).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(sessionToken, userId, sessionExpiresAt()).run();
         const user = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(userId).first<UserRow>();
         return json(request, { user: user ? publicUser(user) : null }, 201, undefined, sessionToken);
       }
 
       if (url.pathname === "/api/login" && request.method === "POST") {
         const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "login", 10, 15 * 60))) {
+          return noStoreJson(request, { error: "登入嘗試次數過多，請 15 分鐘後再試。" }, 429);
+        }
         const login = String(body.login || body.email || "").trim().toLowerCase();
         const password = String(body.password || "");
         const user = await env.DB.prepare(`
@@ -2387,7 +2434,7 @@ export default {
           }
         }
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id) VALUES (?1, ?2)").bind(sessionToken, user.id).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(sessionToken, user.id, sessionExpiresAt()).run();
         return noStoreJson(request, { user: publicUser(user) }, 200, undefined, sessionToken);
       }
 
@@ -2689,7 +2736,7 @@ export default {
           FROM order_items oi
           WHERE oi.order_id = ?1 ORDER BY oi.id ASC
         `).bind(row.id).all<Record<string, unknown>>();
-        await sendOrderCreatedEmail({ ...row, status: "processing", payment_status: "paid" }, items.results);
+        await sendOrderCreatedEmail(env, { ...row, status: "processing", payment_status: "paid" }, items.results);
         return paymentRedirect(env, String(row.order_number), "success");
       }
 
