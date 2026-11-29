@@ -404,5 +404,9 @@
   // The bundled admin script also hydrates this page; run after it so this
   // dashboard has one consistent data source and cannot be overwritten by
   // the template's sample-data renderer.
-  window.addEventListener('load', run, { once: true });
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', run, { once: true });
+  } else {
+    run();
+  }
 })();
