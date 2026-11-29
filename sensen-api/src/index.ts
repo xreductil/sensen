@@ -3,6 +3,13 @@ const GUEST_COOKIE = "sensen_guest";
 const SESSION_COOKIE = "sensen_session";
 const VERCEL_EMAIL_ENDPOINT = "https://sensen-three.vercel.app/api/send-email";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const ALLOWED_CORS_ORIGINS = new Set([
+  "https://sensen-three.vercel.app",
+  "https://www.sensen.com.tw",
+  "https://sensen.com.tw",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
 
 const emailInternalToken = (env: Env) => String((env as unknown as Record<string, unknown>).EMAIL_INTERNAL_TOKEN || "").trim();
 const emailRequestHeaders = (env: Env) => ({
@@ -295,15 +302,18 @@ const getGuestId = (request: Request) => {
 
 const responseHeaders = (request: Request, extra: Record<string, string> = {}) => {
   const origin = request.headers.get("Origin");
-  return {
+  const headers: Record<string, string> = {
     "Content-Type": JSON_CONTENT_TYPE,
-    "Access-Control-Allow-Origin": origin || "*",
-    "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Accept, X-CSRF-Token",
     Vary: "Origin",
     ...extra,
   };
+  if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Access-Control-Allow-Credentials"] = "true";
+  }
+  return headers;
 };
 
 const json = (request: Request, body: unknown, status = 200, guestId?: string, sessionToken?: string) => {

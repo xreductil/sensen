@@ -122,7 +122,9 @@ const IS_PRODUCTION = ['production', 'prod'].includes(String(process.env.NODE_EN
 if (IS_PRODUCTION && !process.env.SESSION_SECRET) {
   throw new Error('SESSION_SECRET is required in production.');
 }
-const SESSION_SECRET = process.env.SESSION_SECRET || 'patria-local-session-secret';
+// Never use a predictable fallback. Local sessions are intentionally invalidated
+// when the process restarts unless SESSION_SECRET is supplied in .env.
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_COOKIE = IS_PRODUCTION ? '__Host-patria_session' : 'patria_session';
 const GUEST_COOKIE = IS_PRODUCTION ? '__Host-patria_guest' : 'patria_guest';
 const COOKIE_SECURE = IS_PRODUCTION || process.env.COOKIE_SECURE === 'true';

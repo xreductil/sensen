@@ -15,7 +15,7 @@
     "test": "node --check index.js && node --check crawl.js && node --check frontend/server.js && node --check scripts/dev.js && node --check scripts/build-site.js && node --check sensen-backend/server.js"
   },
   "dependencies": {
-    "nodemailer": "^10.0.10",
+    "nodemailer": "^10.6.1",
     "qrcode-generator": "^2.0.4"
   }
 }

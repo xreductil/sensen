@@ -54,6 +54,19 @@ describe("sensen-api Worker", () => {
     expect(await response.json()).toEqual({ error: "找不到 API 路徑。" });
   });
 
+  it("only allows configured browser origins for credentialed CORS", async () => {
+    const blocked = await SELF.fetch("https://example.com/api/news", {
+      headers: { origin: "https://evil.example" },
+    });
+    expect(blocked.headers.get("access-control-allow-origin")).toBeNull();
+
+    const allowed = await SELF.fetch("https://example.com/api/news", {
+      headers: { origin: "https://sensen-three.vercel.app" },
+    });
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("https://sensen-three.vercel.app");
+    expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+  });
+
   it("adds an active product to a guest cart", async () => {
     await env.DB.prepare(`INSERT OR IGNORE INTO products
       (name, slug, description, price, stock, is_active, metadata_json)
