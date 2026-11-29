@@ -79,6 +79,7 @@
     const previous = yearSeries(orders, currentYear - 1);
     const visibleSeries = showCurrentOnly ? [current] : [current, previous];
     const max = Math.max(1, ...visibleSeries.flat());
+    const barHeight = value => value > 0 ? Math.max(4, Math.round(value / max * 220)) : 2;
     const currentTotal = current.reduce((sum, value) => sum + value, 0);
     const previousTotal = previous.reduce((sum, value) => sum + value, 0);
     const months = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
@@ -95,8 +96,8 @@
           ${months.map((label, index) => `
             <div class="report-chart-column">
               <div class="report-chart-bars">
-                <span class="report-chart-bar" style="--report-bar-color:#E66239;height:${Math.max(2, current[index] / max * 100)}%" title="${currentYear} ${label} ${money(current[index])}"${current[index] ? '' : ' data-zero="true"'}></span>
-                ${showCurrentOnly ? '' : `<span class="report-chart-bar" style="--report-bar-color:#4FAF7A;height:${Math.max(2, previous[index] / max * 100)}%" title="${currentYear - 1} ${label} ${money(previous[index])}"${previous[index] ? '' : ' data-zero="true"'}></span>`}
+                <span class="report-chart-bar" style="--report-bar-color:#E66239;height:${barHeight(current[index])}px" title="${currentYear} ${label} ${money(current[index])}"${current[index] ? '' : ' data-zero="true"'}></span>
+                ${showCurrentOnly ? '' : `<span class="report-chart-bar" style="--report-bar-color:#4FAF7A;height:${barHeight(previous[index])}px" title="${currentYear - 1} ${label} ${money(previous[index])}"${previous[index] ? '' : ' data-zero="true"'}></span>`}
               </div>
               <small>${label}</small>
             </div>`).join('')}
