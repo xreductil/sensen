@@ -7,9 +7,8 @@ const ALLOWED_CORS_ORIGINS = new Set([
   "https://sensen-three.vercel.app",
   "https://www.sensen.com.tw",
   "https://sensen.com.tw",
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
 ]);
+const MAX_JSON_BODY_BYTES = 256 * 1024;
 
 const emailInternalToken = (env: Env) => String((env as unknown as Record<string, unknown>).EMAIL_INTERNAL_TOKEN || "").trim();
 const emailRequestHeaders = (env: Env) => ({
@@ -337,13 +336,51 @@ const noStoreJson = (request: Request, body: unknown, status = 200, guestId?: st
   return response;
 };
 
+class RequestBodyTooLargeError extends Error {}
+
 const parseBody = async (request: Request) => {
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JSON_BODY_BYTES) {
+    throw new RequestBodyTooLargeError();
+  }
+  if (!request.body) return {};
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    return await request.json() as Record<string, unknown>;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > MAX_JSON_BODY_BYTES) {
+        await reader.cancel();
+        throw new RequestBodyTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
   } catch {
     return {};
   }
 };
+
+const textField = (value: unknown, maxLength: number) => String(value ?? "").trim().slice(0, maxLength);
 
 const getCookie = (request: Request, name: string) => {
   const cookie = request.headers.get("Cookie") || "";
@@ -1718,11 +1755,11 @@ export default {
         if (!(await allowRateLimit(env, request, "contact", 5, 15 * 60))) {
           return json(request, { error: "送出次數過多，請稍後再試。" }, 429);
         }
-        const name = String(body.name || "").trim();
-        const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
-        const phone = String(body.phone || "").trim();
-        const subject = String(body.subject || "外燴詢價").trim();
-        const message = String(body.message || body.requests || "").trim();
+        const name = textField(body.name, 120);
+        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
+        const phone = textField(body.phone, 50);
+        const subject = textField(body.subject || "外燴詢價", 200);
+        const message = textField(body.message || body.requests || "", 10000);
         if (!name || !email || !message) return json(request, { error: "請填寫姓名、Email 與需求內容。" }, 400);
         await env.DB.prepare(`
           INSERT INTO engagement_records (record_type, payload_json)
@@ -1752,22 +1789,30 @@ export default {
 
       if (url.pathname === "/api/reservations" && request.method === "POST") {
         const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "reservation", 5, 15 * 60))) {
+          return noStoreJson(request, { error: "預約送出次數過多，請稍後再試。" }, 429);
+        }
         const sessionUser = await getSessionUser(env, request);
-        const name = String(body.name || "").trim();
-        const phone = String(body.phone || "").trim();
-        const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
-        const date = String(body.date || "").trim();
-        const time = String(body.time || "").trim();
+        const name = textField(body.name, 120);
+        const phone = textField(body.phone, 50);
+        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
+        const date = textField(body.date, 32);
+        const time = textField(body.time, 32);
+        const guests = textField(body.guests, 16);
+        const requests = textField(body.requests || body.specialRequests || "", 2000);
         if (!name || !phone || !email || !date || !time) return json(request, { error: "請填寫完整的預約資料。" }, 400);
         await env.DB.prepare("INSERT INTO engagement_records (record_type, payload_json) VALUES ('reservation', ?1)")
-          .bind(JSON.stringify({ name, phone, email, guests: body.guests || "", date, time, requests: String(body.requests || body.specialRequests || "").trim() })).run();
-        return json(request, { reservation: { name, phone, email, guests: body.guests || "", date, time, requests: String(body.requests || body.specialRequests || "").trim() }, ok: true }, 201);
+          .bind(JSON.stringify({ name, phone, email, guests, date, time, requests })).run();
+        return json(request, { reservation: { name, phone, email, guests, date, time, requests }, ok: true }, 201);
       }
 
       if (url.pathname === "/api/newsletter" && request.method === "POST") {
         const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "newsletter", 5, 60 * 60))) {
+          return noStoreJson(request, { error: "訂閱送出次數過多，請稍後再試。" }, 429);
+        }
         const sessionUser = await getSessionUser(env, request);
-        const email = String(body.email || sessionUser?.email || "").trim().toLowerCase();
+        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
         if (!email || !email.includes("@")) return json(request, { error: "請填寫有效的 Email。" }, 400);
         await env.DB.prepare("INSERT INTO engagement_records (record_type, payload_json) VALUES ('subscriber', ?1)")
           .bind(JSON.stringify({ email, status: "active" })).run();
@@ -1775,8 +1820,11 @@ export default {
       }
 
       if (url.pathname === "/api/search" && (request.method === "GET" || request.method === "POST")) {
+        if (!(await allowRateLimit(env, request, "search", 120, 60))) {
+          return noStoreJson(request, { error: "搜尋次數過多，請稍後再試。" }, 429);
+        }
         const body = request.method === "POST" ? await parseBody(request) : {};
-        const query = String(request.method === "POST" ? body.query || body.q || "" : url.searchParams.get("q") || "").trim();
+        const query = textField(request.method === "POST" ? body.query || body.q || "" : url.searchParams.get("q") || "", 120);
         if (!query) return json(request, { query: "", products: [] });
         const like = `%${query}%`;
         const result = await env.DB.prepare(`${productSelect}
@@ -2260,13 +2308,19 @@ export default {
       }
 
       if (url.pathname === "/api/cart" && request.method === "GET") {
+        if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
+          return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
+        }
         const guestId = getGuestId(request);
         return json(request, await cartSummary(env, guestId), 200, guestId);
       }
 
       if (url.pathname === "/api/cart/add" && request.method === "POST") {
         const body = await parseBody(request);
-        const lookup = String(body.productId || body.title || "").trim();
+        if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
+          return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
+        }
+        const lookup = textField(body.productId || body.title || "", 200);
         const product = await findProduct(env, lookup);
         if (!product) return json(request, { error: "找不到此商品，請重新整理商品頁。" }, 404);
 
@@ -2296,7 +2350,10 @@ export default {
 
       if (url.pathname === "/api/cart/item" && (request.method === "PATCH" || request.method === "DELETE")) {
         const body = await parseBody(request);
-        const lookup = String(body.productId || "").trim();
+        if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
+          return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
+        }
+        const lookup = textField(body.productId || "", 200);
         const product = await findProduct(env, lookup);
         if (!product) return json(request, { error: "購物車商品不存在。" }, 404);
         const guestId = getGuestId(request);
@@ -2313,6 +2370,9 @@ export default {
 
       if (url.pathname === "/api/cart/quote" && request.method === "POST") {
         const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
+          return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
+        }
         const guestId = getGuestId(request);
         const cart = await cartSummary(env, guestId);
         const shippingMethod = String(body.shippingMethod || "pickup");
@@ -2768,6 +2828,9 @@ export default {
       }
       return json(request, { error: "找不到 API 路徑。" }, 404);
     } catch (error) {
+      if (error instanceof RequestBodyTooLargeError) {
+        return json(request, { error: "請求內容過大，請縮短內容後再試。" }, 413);
+      }
       const requestId = crypto.randomUUID();
       const detail = error instanceof Error ? error.message : String(error);
       console.error("Worker request failed", { requestId, method: request.method, path: url.pathname, detail });

@@ -3,6 +3,17 @@
   "name": "sensen-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-21",
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
   "vars": {
     "LINE_PAY_ENV": "production",
     "LINE_PAY_SITE_ORIGIN": "https://sensen-three.vercel.app",

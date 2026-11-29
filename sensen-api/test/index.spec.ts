@@ -42,6 +42,10 @@ describe("sensen-api Worker", () => {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (guest_id, product_id, variant_key)
       )`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS public_rate_limits (
+        rate_key TEXT PRIMARY KEY, request_count INTEGER NOT NULL DEFAULT 0,
+        window_started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      )`).run();
   });
 
   it("returns an API 404 for an unknown route", async () => {
@@ -65,6 +69,22 @@ describe("sensen-api Worker", () => {
     });
     expect(allowed.headers.get("access-control-allow-origin")).toBe("https://sensen-three.vercel.app");
     expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+
+    const localhost = await SELF.fetch("https://example.com/api/news", {
+      headers: { origin: "http://localhost:3000" },
+    });
+    expect(localhost.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("rejects oversized JSON request bodies", async () => {
+    const response = await SELF.fetch("https://example.com/api/search", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "x".repeat(300 * 1024) }),
+    });
+
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "請求內容過大，請縮短內容後再試。" });
   });
 
   it("adds an active product to a guest cart", async () => {

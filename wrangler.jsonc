@@ -4,7 +4,15 @@
   "main": "sensen-api/src/index.ts",
   "compatibility_date": "2026-08-20",
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
   },
   "assets": {
     "directory": "./site",
