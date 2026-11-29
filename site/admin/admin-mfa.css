@@ -55,3 +55,7 @@
   width: 100%;
   height: auto;
 }
+
+.admin-mfa-qr-wrap [data-admin-mfa-refresh] {
+  font-size: .8rem;
+}

@@ -2366,7 +2366,8 @@ export default {
               await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
               await clearAdminMfaAttempts(env, user.id);
             } else {
-              const secret = totp || base32Encode(crypto.getRandomValues(new Uint8Array(20)));
+              const refreshSetup = body.refreshMfaSetup === true;
+              const secret = refreshSetup || !totp ? base32Encode(crypto.getRandomValues(new Uint8Array(20))) : totp;
               const nextSetupToken = randomToken();
               await env.DB.prepare(`
                 UPDATE users

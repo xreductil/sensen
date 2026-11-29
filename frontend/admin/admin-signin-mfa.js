@@ -21,6 +21,7 @@
   const secret = document.querySelector('[data-admin-mfa-secret]');
   const qrWrap = document.querySelector('[data-admin-mfa-qr-wrap]');
   const qr = document.querySelector('[data-admin-mfa-qr]');
+  const refresh = document.querySelector('[data-admin-mfa-refresh]');
   const submit = document.querySelector('[data-admin-signin-submit]');
   const copy = document.querySelector('[data-admin-mfa-copy]');
   const error = document.createElement('p');
@@ -73,6 +74,27 @@
       window.setTimeout(() => { copy.textContent = '複製'; }, 1500);
     } catch {
       showError('無法自動複製，請手動選取設定金鑰。');
+    }
+  });
+
+  refresh?.addEventListener('click', async () => {
+    if (state.phase !== 'mfa' || !state.password) return;
+    refresh.disabled = true;
+    showError('');
+    try {
+      const { response, data } = await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ login: state.login, password: state.password, refreshMfaSetup: true }),
+      });
+      if (data.mfaSetupRequired) {
+        showMfa(data);
+        return;
+      }
+      throw new Error(data.error || (response.ok ? '無法重新產生 QR Code。' : '帳號或密碼錯誤。'));
+    } catch (requestError) {
+      showError(requestError instanceof Error ? requestError.message : '無法重新產生 QR Code，請稍後再試。');
+    } finally {
+      refresh.disabled = false;
     }
   });
 
