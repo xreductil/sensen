@@ -79,29 +79,37 @@
     const previous = yearSeries(orders, currentYear - 1);
     const visibleSeries = showCurrentOnly ? [current] : [current, previous];
     const max = Math.max(1, ...visibleSeries.flat());
-    const barHeight = value => value > 0 ? Math.max(4, Math.round(value / max * 220)) : 2;
     const currentTotal = current.reduce((sum, value) => sum + value, 0);
     const previousTotal = previous.reduce((sum, value) => sum + value, 0);
     const months = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
+    const chartWidth = 720;
+    const baseline = 230;
+    const plotTop = 18;
+    const plotHeight = baseline - plotTop;
+    const groupWidth = chartWidth / months.length;
+    const barWidth = showCurrentOnly ? 22 : 17;
+    const gridLines = [0, .25, .5, .75, 1].map(ratio => {
+      const y = baseline - plotHeight * ratio;
+      return `<line class="report-sales-grid-line" x1="0" y1="${y}" x2="${chartWidth}" y2="${y}"></line>`;
+    }).join('');
+    const bars = months.map((label, index) => {
+      const center = groupWidth * index + groupWidth / 2;
+      const currentHeight = current[index] ? Math.max(4, current[index] / max * plotHeight) : 2;
+      const previousHeight = previous[index] ? Math.max(4, previous[index] / max * plotHeight) : 2;
+      const currentX = showCurrentOnly ? center - barWidth / 2 : center - barWidth - 2;
+      const previousBar = showCurrentOnly ? '' : `<rect class="report-sales-bar-previous" x="${center + 2}" y="${baseline - previousHeight}" width="${barWidth}" height="${previousHeight}" rx="3"><title>${currentYear - 1} ${label} ${money(previous[index])}</title></rect>`;
+      return `<g><rect class="report-sales-bar-current" x="${currentX}" y="${baseline - currentHeight}" width="${barWidth}" height="${currentHeight}" rx="3"><title>${currentYear} ${label} ${money(current[index])}</title></rect>${previousBar}<text class="report-sales-axis-label" x="${center}" y="255" text-anchor="middle">${label}</text></g>`;
+    }).join('');
     chart.innerHTML = `
       <div class="report-chart" role="img" aria-label="${currentYear} 年與 ${currentYear - 1} 年每月銷售比較圖">
         <div class="report-chart-head">
           <div><div class="report-chart-total">${money(currentTotal)}</div><small class="text-secondary">${currentYear} 年銷售總額</small></div>
           <div class="report-chart-legend">
-            <span style="--report-legend-color:#E66239">${currentYear} 年 ${money(currentTotal)}</span>
-            ${showCurrentOnly ? '' : `<span style="--report-legend-color:#4FAF7A">${currentYear - 1} 年 ${money(previousTotal)}</span>`}
+            <span class="report-chart-legend-current">${currentYear} 年 ${money(currentTotal)}</span>
+            ${showCurrentOnly ? '' : `<span class="report-chart-legend-previous">${currentYear - 1} 年 ${money(previousTotal)}</span>`}
           </div>
         </div>
-        <div class="report-chart-scroll"><div class="report-chart-grid">
-          ${months.map((label, index) => `
-            <div class="report-chart-column">
-              <div class="report-chart-bars">
-                <span class="report-chart-bar" style="--report-bar-color:#E66239;height:${barHeight(current[index])}px" title="${currentYear} ${label} ${money(current[index])}"${current[index] ? '' : ' data-zero="true"'}></span>
-                ${showCurrentOnly ? '' : `<span class="report-chart-bar" style="--report-bar-color:#4FAF7A;height:${barHeight(previous[index])}px" title="${currentYear - 1} ${label} ${money(previous[index])}"${previous[index] ? '' : ' data-zero="true"'}></span>`}
-              </div>
-              <small>${label}</small>
-            </div>`).join('')}
-        </div></div>
+        <div class="report-chart-scroll"><svg class="report-sales-svg" viewBox="0 0 ${chartWidth} 270" aria-hidden="true">${gridLines}${bars}</svg></div>
       </div>`;
   };
   const renderTopProducts = (orders, products) => {

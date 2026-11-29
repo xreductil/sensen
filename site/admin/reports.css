@@ -44,7 +44,14 @@
   margin-right: .35rem;
   content: '';
   border-radius: 50%;
-  background: var(--report-legend-color);
+}
+
+.report-chart-legend-current::before {
+  background: #e66239;
+}
+
+.report-chart-legend-previous::before {
+  background: #4faf7a;
 }
 
 .report-chart-scroll {
@@ -52,58 +59,30 @@
   padding-bottom: .25rem;
 }
 
-.report-chart-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(2.6rem, 1fr));
-  align-items: end;
-  gap: .5rem;
-  min-width: 42rem;
-  height: 16rem;
-  padding: 1rem .25rem 0;
-  border-bottom: 1px solid var(--bs-border-color, #e5e5e5);
-  background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(25% - 1px), rgba(115, 115, 115, .12) 25%);
-}
-
-.report-chart-column {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  min-width: 0;
-  height: 100%;
-  text-align: center;
-}
-
-.report-chart-bars {
-  display: flex;
-  align-items: end;
-  justify-content: center;
-  gap: .25rem;
-  width: 100%;
-  height: 220px;
-  min-height: 220px;
-  flex: 0 0 220px;
-}
-
-.report-chart-bar {
+.report-sales-svg {
   display: block;
-  width: min(1.25rem, 42%);
-  min-height: 2px;
-  border-radius: .35rem .35rem 0 0;
-  background: var(--report-bar-color);
-  transition: height .2s ease, opacity .2s ease;
+  width: 100%;
+  min-width: 42rem;
+  height: 270px;
 }
 
-.report-chart-bar[data-zero="true"] {
-  opacity: .18;
+.report-sales-grid-line {
+  stroke: var(--bs-border-color, #e5e5e5);
+  stroke-width: 1;
 }
 
-.report-chart-column small {
-  overflow: hidden;
-  margin-top: .55rem;
-  color: var(--bs-secondary-color, #737373);
-  font-size: .72rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.report-sales-bar-current {
+  fill: #e66239;
+}
+
+.report-sales-bar-previous {
+  fill: #4faf7a;
+}
+
+.report-sales-axis-label {
+  fill: var(--bs-secondary-color, #737373);
+  font-family: inherit;
+  font-size: 11px;
 }
 
 .report-product-list {
