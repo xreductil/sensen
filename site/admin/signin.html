@@ -17,9 +17,9 @@
       window.history.replaceState(null, '', `${window.location.pathname}.html${window.location.search}${window.location.hash}`);
     }
   </script>
-  <script type="module" src="./assets/js/main-CnSylLUz.js"></script>
   <link rel="stylesheet" href="./assets/css/main-CM9hUMvt.css">
   <link rel="stylesheet" href="./password-toggle.css">
+  <link rel="stylesheet" href="./admin-mfa.css">
 
   <link rel="icon" type="image/jpeg" href="/assets/images/sensen-favicon.jpg">
   <link rel="apple-touch-icon" href="/assets/images/sensen-favicon.jpg">
@@ -37,10 +37,10 @@
 
       </div>
 
-      <form class="needs-validation mt-3" novalidate>
+      <form class="needs-validation mt-3" data-admin-signin-form novalidate>
         <div class="mb-3">
           <label for="email" class="form-label">帳號或 Email</label>
-          <input id="email" type="text" class="form-control" placeholder="管理員" required autofocus>
+          <input id="email" type="text" class="form-control" placeholder="管理員 Email" autocomplete="username" required autofocus>
           <div class="invalid-feedback">請輸入帳號或 Email。</div>
         </div>
 
@@ -53,6 +53,26 @@
           <div class="invalid-feedback">Please provide a password (min 6 characters).</div>
         </div>
 
+        <section class="admin-mfa-panel" data-admin-mfa-panel hidden>
+          <div data-admin-mfa-setup hidden>
+            <h2 class="h6 mb-2">設定 Microsoft Authenticator</h2>
+            <p class="small text-muted mb-3">請在 Microsoft Authenticator 新增「其他帳戶」，選擇手動輸入設定金鑰，再輸入 App 顯示的 6 位數驗證碼。</p>
+            <div class="admin-mfa-detail">
+              <span>帳戶</span>
+              <strong data-admin-mfa-account></strong>
+            </div>
+            <div class="admin-mfa-detail">
+              <span>設定金鑰</span>
+              <div class="admin-mfa-secret-row"><code data-admin-mfa-secret></code><button type="button" class="btn btn-sm btn-outline-secondary" data-admin-mfa-copy>複製</button></div>
+            </div>
+            <p class="small text-muted mt-2 mb-3">金鑰只會在這次設定流程中顯示，請勿提供給他人。</p>
+          </div>
+          <div class="mb-3">
+            <label for="mfa-code" class="form-label">Microsoft Authenticator 驗證碼</label>
+            <input id="mfa-code" type="text" class="form-control" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="輸入 6 位數驗證碼" data-admin-mfa-code>
+          </div>
+        </section>
+
         <div class="d-flex justify-content-between align-items-center mb-3">
           <div class="form-check">
             <input id="remember" class="form-check-input" type="checkbox">
@@ -60,7 +80,7 @@
           </div>
         </div>
 
-        <button class="btn btn-primary w-100" type="submit">Sign in</button>
+        <button class="btn btn-primary w-100" type="submit" data-admin-signin-submit>Sign in</button>
       </form>
 
       <div class="text-center mt-3 small text-muted">
@@ -77,6 +97,7 @@
 
 <script src="./assets/zh-admin.js?v=sensen-20260814"></script>
 <script src="./password-toggle.js"></script>
+<script src="./admin-signin-mfa.js"></script>
 </body>
 
 </html>""

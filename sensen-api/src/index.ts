@@ -221,6 +221,10 @@ type UserRow = {
   role: string | null;
   password_salt: string | null;
   password_hash: string | null;
+  totp_secret?: string | null;
+  totp_enabled?: number | null;
+  totp_setup_token_hash?: string | null;
+  totp_setup_expires_at?: string | null;
 };
 
 type MemberPointRuleRow = {
@@ -308,8 +312,8 @@ const json = (request: Request, body: unknown, status = 200, guestId?: string, s
   return new Response(JSON.stringify(body), { status, headers });
 };
 
-const noStoreJson = (request: Request, body: unknown, status = 200) => {
-  const response = json(request, body, status);
+const noStoreJson = (request: Request, body: unknown, status = 200, guestId?: string, sessionToken?: string) => {
+  const response = json(request, body, status, guestId, sessionToken);
   response.headers.set("Cache-Control", "no-store, max-age=0");
   return response;
 };
@@ -328,6 +332,121 @@ const getCookie = (request: Request, name: string) => {
 };
 
 const bytesToHex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+
+const TOTP_ISSUER = "森森點心坊";
+const TOTP_STEP_SECONDS = 30;
+const TOTP_MAX_ATTEMPTS = 8;
+const TOTP_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+const base32Encode = (bytes: Uint8Array) => {
+  let output = "";
+  let buffer = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    buffer = buffer * 256 + byte;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      output += BASE32_ALPHABET[Math.floor(buffer / 2 ** bits) & 31];
+      buffer %= 2 ** bits;
+    }
+  }
+  if (bits > 0) output += BASE32_ALPHABET[(buffer * 2 ** (5 - bits)) & 31];
+  return output;
+};
+
+const base32Decode = (value: string) => {
+  const normalized = value.replace(/=+$/g, "").replace(/\s+/g, "").toUpperCase();
+  const bytes: number[] = [];
+  let buffer = 0;
+  let bits = 0;
+  for (const character of normalized) {
+    const digit = BASE32_ALPHABET.indexOf(character);
+    if (digit < 0) throw new Error("Invalid TOTP secret.");
+    buffer = buffer * 32 + digit;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push(Math.floor(buffer / 2 ** bits) & 255);
+      buffer %= 2 ** bits;
+    }
+  }
+  return new Uint8Array(bytes);
+};
+
+const sha256Hex = async (value: string) => bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+
+const secureStringEqual = (left: string, right: string) => {
+  const leftBytes = new TextEncoder().encode(left);
+  const rightBytes = new TextEncoder().encode(right);
+  let difference = leftBytes.length ^ rightBytes.length;
+  const length = Math.max(leftBytes.length, rightBytes.length);
+  for (let index = 0; index < length; index += 1) {
+    difference |= (leftBytes[index] || 0) ^ (rightBytes[index] || 0);
+  }
+  return difference === 0;
+};
+
+const totpCode = async (secret: string, timestamp = Date.now()) => {
+  const counter = Math.floor(timestamp / 1000 / TOTP_STEP_SECONDS);
+  const message = new ArrayBuffer(8);
+  const view = new DataView(message);
+  view.setUint32(0, Math.floor(counter / 0x100000000));
+  view.setUint32(4, counter >>> 0);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    base32Decode(secret),
+    { name: "HMAC", hash: "SHA-1" },
+    false,
+    ["sign"],
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, message));
+  const offset = signature[signature.length - 1] & 0x0f;
+  const binary = ((signature[offset] & 0x7f) << 24)
+    | (signature[offset + 1] << 16)
+    | (signature[offset + 2] << 8)
+    | signature[offset + 3];
+  return String(binary % 1_000_000).padStart(6, "0");
+};
+
+const verifyTotp = async (secret: string, code: string) => {
+  const normalized = code.replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(normalized)) return false;
+  const now = Date.now();
+  for (const offset of [-1, 0, 1]) {
+    const expected = await totpCode(secret, now + offset * TOTP_STEP_SECONDS * 1000);
+    if (secureStringEqual(normalized, expected)) return true;
+  }
+  return false;
+};
+
+const totpUri = (account: string, secret: string) => {
+  const label = `${TOTP_ISSUER}:${account}`;
+  return `otpauth://totp/${encodeURIComponent(label)}?secret=${secret}&issuer=${encodeURIComponent(TOTP_ISSUER)}&algorithm=SHA1&digits=6&period=${TOTP_STEP_SECONDS}`;
+};
+
+const adminMfaAttemptAllowed = async (env: Env, userId: number) => {
+  const row = await env.DB.prepare("SELECT attempt_count, window_started_at FROM admin_mfa_attempts WHERE user_id = ?1 LIMIT 1")
+    .bind(userId).first<{ attempt_count: number; window_started_at: string }>();
+  const startedAt = row ? Date.parse(`${String(row.window_started_at).replace(" ", "T")}Z`) : NaN;
+  const activeWindow = Number.isFinite(startedAt) && Date.now() - startedAt < TOTP_ATTEMPT_WINDOW_MS;
+  if (activeWindow && Number(row?.attempt_count || 0) >= TOTP_MAX_ATTEMPTS) return false;
+  if (activeWindow) {
+    await env.DB.prepare("UPDATE admin_mfa_attempts SET attempt_count = attempt_count + 1 WHERE user_id = ?1").bind(userId).run();
+  } else {
+    await env.DB.prepare(`
+      INSERT INTO admin_mfa_attempts (user_id, attempt_count, window_started_at)
+      VALUES (?1, 1, CURRENT_TIMESTAMP)
+      ON CONFLICT(user_id) DO UPDATE SET attempt_count = 1, window_started_at = CURRENT_TIMESTAMP
+    `).bind(userId).run();
+  }
+  return true;
+};
+
+const clearAdminMfaAttempts = async (env: Env, userId: number) => {
+  await env.DB.prepare("DELETE FROM admin_mfa_attempts WHERE user_id = ?1").bind(userId).run();
+};
 
 const LINE_PAY_API_PATH = "/v3/payments";
 const LINE_PAY_PRODUCTION_ORIGIN = "https://api-pay.line.me";
@@ -2154,17 +2273,78 @@ export default {
         const login = String(body.login || body.email || "").trim().toLowerCase();
         const password = String(body.password || "");
         const user = await env.DB.prepare(`
-          SELECT id, name, email, phone, role, password_salt, password_hash
+          SELECT id, name, email, phone, role, password_salt, password_hash,
+                 totp_secret, totp_enabled, totp_setup_token_hash, totp_setup_expires_at
           FROM users
           WHERE lower(email) = ?1 OR lower(name) = ?1
           LIMIT 1
         `).bind(login).first<UserRow>();
         if (!user || !(await verifyPassword(password, user))) {
-          return json(request, { error: "帳號或密碼錯誤。" }, 401);
+          return noStoreJson(request, { error: "帳號或密碼錯誤。" }, 401);
+        }
+
+        if (user.role === "admin") {
+          const totp = String(user.totp_secret || "").trim();
+          const totpCodeInput = String(body.totp || body.totpCode || "").trim();
+          const setupToken = String(body.mfaSetupToken || "").trim();
+          if (Number(user.totp_enabled || 0) === 1 && totp) {
+            if (!totpCodeInput) {
+              return noStoreJson(request, { error: "請輸入 Microsoft Authenticator 驗證碼。", mfaRequired: true }, 401);
+            }
+            if (!(await adminMfaAttemptAllowed(env, user.id))) {
+              return noStoreJson(request, { error: "驗證碼嘗試次數過多，請 15 分鐘後再試。", mfaRequired: true }, 429);
+            }
+            if (!(await verifyTotp(totp, totpCodeInput))) {
+              return noStoreJson(request, { error: "Microsoft Authenticator 驗證碼錯誤。", mfaRequired: true }, 401);
+            }
+            await clearAdminMfaAttempts(env, user.id);
+          } else {
+            if (setupToken && totpCodeInput) {
+              const tokenHash = await sha256Hex(setupToken);
+              const expiresAt = Date.parse(`${String(user.totp_setup_expires_at || "").replace(" ", "T")}Z`);
+              const tokenValid = Number.isFinite(expiresAt)
+                && expiresAt >= Date.now()
+                && secureStringEqual(tokenHash, String(user.totp_setup_token_hash || ""));
+              if (!tokenValid) {
+                return noStoreJson(request, { error: "設定流程已逾時，請重新登入開始設定。", mfaSetupRequired: true }, 401);
+              }
+              if (!(await adminMfaAttemptAllowed(env, user.id))) {
+                return noStoreJson(request, { error: "驗證碼嘗試次數過多，請 15 分鐘後再試。", mfaSetupRequired: true }, 429);
+              }
+              if (!(await verifyTotp(totp, totpCodeInput))) {
+                return noStoreJson(request, { error: "Microsoft Authenticator 驗證碼錯誤。", mfaSetupRequired: true }, 401);
+              }
+              await env.DB.prepare(`
+                UPDATE users
+                SET totp_enabled = 1, totp_setup_token_hash = NULL, totp_setup_expires_at = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?1
+              `).bind(user.id).run();
+              await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
+              await clearAdminMfaAttempts(env, user.id);
+            } else {
+              const secret = totp || base32Encode(crypto.getRandomValues(new Uint8Array(20)));
+              const nextSetupToken = randomToken();
+              await env.DB.prepare(`
+                UPDATE users
+                SET totp_secret = COALESCE(totp_secret, ?1), totp_setup_token_hash = ?2,
+                    totp_setup_expires_at = datetime('now', '+15 minutes'), updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?3
+              `).bind(secret, await sha256Hex(nextSetupToken), user.id).run();
+              return noStoreJson(request, {
+                mfaSetupRequired: true,
+                mfaSetupToken: nextSetupToken,
+                issuer: TOTP_ISSUER,
+                account: user.email || user.name || "管理員",
+                secret,
+                otpauthUri: totpUri(user.email || user.name || "admin", secret),
+              });
+            }
+          }
         }
         const sessionToken = randomToken();
         await env.DB.prepare("INSERT INTO sessions (token, user_id) VALUES (?1, ?2)").bind(sessionToken, user.id).run();
-        return json(request, { user: publicUser(user) }, 200, undefined, sessionToken);
+        return noStoreJson(request, { user: publicUser(user) }, 200, undefined, sessionToken);
       }
 
       if (url.pathname === "/api/logout" && request.method === "POST") {
