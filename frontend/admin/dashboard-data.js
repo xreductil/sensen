@@ -96,33 +96,10 @@
     });
   };
 
-  const installDashboardVisualStyles = () => {
-    if (document.getElementById('admin-dashboard-visual-styles')) return;
-    const style = document.createElement('style');
-    style.id = 'admin-dashboard-visual-styles';
-    style.textContent = `
-      .admin-live-chart { min-height: 350px; }
-      .admin-live-legend { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; font-size: .8rem; color: var(--bs-secondary-color, #737373); }
-      .admin-live-legend span::before { display: inline-block; width: .65rem; height: .65rem; margin-right: .35rem; content: ''; border-radius: 50%; background: var(--legend-color); }
-      .admin-live-bars { display: grid; grid-template-columns: repeat(12, minmax(2rem, 1fr)); align-items: end; gap: .5rem; height: 270px; padding: 1rem 0 0; border-bottom: 1px solid var(--bs-border-color, #e5e5e5); }
-      .admin-live-bar-group { display: grid; grid-template-rows: 1fr auto; align-items: end; min-width: 0; height: 100%; text-align: center; }
-      .admin-live-bar-stack { display: flex; align-items: end; justify-content: center; gap: .2rem; height: 100%; }
-      .admin-live-bar { display: block; width: min(1rem, 40%); min-height: 2px; border-radius: .25rem .25rem 0 0; background: var(--bar-color); }
-      .admin-live-bar[data-zero="true"] { opacity: .15; }
-      .admin-live-bar-group small { overflow: hidden; margin-top: .5rem; color: var(--bs-secondary-color, #737373); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap; }
-      .admin-live-empty { display: grid; place-items: center; height: 270px; color: var(--bs-secondary-color, #737373); }
-      .admin-customer-donut { position: relative; display: grid; place-items: center; width: min(11rem, 100%); aspect-ratio: 1; margin: auto; border-radius: 50%; background: conic-gradient(#FB2C36 0 var(--first-degree), #F0B100 var(--first-degree) 100%); }
-      .admin-customer-donut::after { width: 65%; height: 65%; content: ''; background: var(--bs-body-bg, #fff); border-radius: 50%; }
-      .admin-customer-donut-label { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; text-align: center; font-size: .8rem; color: var(--bs-secondary-color, #737373); }
-    `;
-    document.head.appendChild(style);
-  };
-
   const renderSalesPurchase = activeOrders => {
-    const chart = document.getElementById('salesPurchaseChart');
+    const chart = document.getElementById('liveSalesPurchaseChart');
     const rangeSelect = document.querySelector('[data-sales-purchase-range]');
     if (!chart) return;
-    installDashboardVisualStyles();
 
     const render = () => {
       const range = dashboardRangeState.value;
@@ -180,9 +157,8 @@
 
   const renderCustomerOverview = activeOrders => {
     const rangeSelect = document.querySelector('[data-customer-range]');
-    const chart = document.getElementById('customerChart');
+    const chart = document.getElementById('liveCustomerChart');
     if (!chart) return;
-    installDashboardVisualStyles();
     const render = () => {
       const scopedOrders = ordersInRange(activeOrders, dashboardRangeState.value);
       const customerOrders = new Map();
