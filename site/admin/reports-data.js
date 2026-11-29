@@ -104,7 +104,7 @@
       </div>`;
   };
   const renderTopProducts = (orders, products) => {
-    const list = document.querySelector('[data-report-list="top-products"]');
+    const list = document.querySelector('[data-report-list="reports-top-products"]');
     if (!list) return;
     const items = orderProducts(orders, products).slice(0, 5);
     list.className = 'report-product-list';
@@ -119,7 +119,7 @@
   };
   const load = async showCurrentOnly => {
     const chart = document.getElementById('salesOverviewChart');
-    const list = document.querySelector('[data-report-list="top-products"]');
+    const list = document.querySelector('[data-report-list="reports-top-products"]');
     const status = document.querySelector('[data-report-chart-status]');
     if (chart) chart.innerHTML = '<div class="report-state">正在載入銷售資料…</div>';
     if (list) list.innerHTML = '<div class="list-group-item p-3 text-secondary">正在載入熱銷商品…</div>';
