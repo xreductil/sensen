@@ -9,16 +9,61 @@ const ALLOWED_CORS_ORIGINS = new Set([
   "https://sensen.com.tw",
 ]);
 const MAX_JSON_BODY_BYTES = 256 * 1024;
+const MAX_MULTIPART_BODY_BYTES = 16 * 1024 * 1024;
 const RATE_LIMIT_RETENTION_SECONDS = 24 * 60 * 60;
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const LINE_STATE_COOKIE = "sensen_line_state";
 const MAX_ADMIN_PAGE_SIZE = 100;
 const MAX_IMAGE_UPLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGE_FILES = 10;
+const MAX_IMAGE_PIXELS = 40_000_000;
+const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const DEFAULT_RETENTION_DAYS = {
   search: 90,
   engagement: 730,
   legacy: 730,
+};
+
+// Keep the current `admin` role fully privileged while allowing future staff
+// accounts to receive only the capabilities they need.
+const ADMIN_ROLE_PERMISSIONS: Record<string, ReadonlySet<string>> = {
+  admin: new Set(["*"]),
+  viewer: new Set([
+    "dashboard:read", "content:read", "inventory:read", "orders:read",
+    "customers:read", "engagement:read", "marketing:read", "loyalty:read",
+  ]),
+  support: new Set(["dashboard:read", "orders:read", "orders:write", "customers:read", "engagement:read"]),
+  content_manager: new Set(["dashboard:read", "content:read", "content:write", "inventory:read", "inventory:write"]),
+  order_manager: new Set(["dashboard:read", "orders:read", "orders:write", "customers:read", "engagement:read"]),
+  marketing_manager: new Set(["dashboard:read", "marketing:read", "marketing:write"]),
+};
+
+const isPrivilegedRole = (role: unknown) => Object.prototype.hasOwnProperty.call(
+  ADMIN_ROLE_PERMISSIONS,
+  String(role || "").trim().toLowerCase(),
+);
+
+const adminPermissionForRequest = (pathname: string, method: string) => {
+  if (pathname === "/api/admin/summary") return "dashboard:read";
+  if (pathname === "/api/admin/points/rules") return method === "GET" ? "loyalty:read" : "loyalty:write";
+  if (pathname === "/api/admin/images" || pathname === "/api/admin/news") {
+    return method === "GET" ? "content:read" : "content:write";
+  }
+  if (pathname === "/api/admin/products" || pathname === "/api/admin/categories") {
+    return method === "GET" ? "inventory:read" : "inventory:write";
+  }
+  if (pathname === "/api/admin/orders") return "orders:read";
+  if (pathname === "/api/admin/orders/status") return "orders:write";
+  if (pathname === "/api/admin/customers") return "customers:read";
+  if (pathname === "/api/admin/engagement") return "engagement:read";
+  if (pathname === "/api/admin/coupons") return method === "GET" ? "marketing:read" : "marketing:write";
+  return "admin:read";
+};
+
+const hasAdminPermission = (user: UserRow, permission: string) => {
+  const role = String(user.role || "").trim().toLowerCase();
+  const permissions = ADMIN_ROLE_PERMISSIONS[role];
+  return Boolean(permissions && (permissions.has("*") || permissions.has(permission)));
 };
 
 const configuredRetentionDays = (env: Env, key: string, fallback: number) => {
@@ -32,7 +77,8 @@ const emailRequestHeaders = (env: Env) => ({
   accept: "application/json",
   authorization: `Bearer ${emailInternalToken(env)}`,
 });
-const sessionExpiresAt = () => Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
+const sessionExpiresAt = (role?: unknown) => Math.floor(Date.now() / 1000)
+  + (isPrivilegedRole(role) ? ADMIN_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS);
 
 const sendOrderCompletionEmail = async (env: Env, row: Record<string, unknown>, items: Record<string, unknown>[]) => {
   const recipient = String(row.customer_email || row.user_email || "").trim().toLowerCase();
@@ -337,7 +383,21 @@ const responseHeaders = (request: Request, extra: Record<string, string> = {}) =
   return headers;
 };
 
-const json = (request: Request, body: unknown, status = 200, guestId?: string, sessionToken?: string) => {
+const securityLog = (request: Request, status: number, event = "http_security_event") => {
+  if (![401, 403, 429].includes(status)) return;
+  const category = status === 429 ? "rate_limit" : status === 401 ? "authentication" : "authorization";
+  console.warn(JSON.stringify({
+    event,
+    category,
+    status,
+    method: request.method,
+    path: new URL(request.url).pathname,
+    at: new Date().toISOString(),
+  }));
+};
+
+const json = (request: Request, body: unknown, status = 200, guestId?: string, sessionToken?: string, sessionRole?: unknown) => {
+  securityLog(request, status);
   const headers = new Headers(responseHeaders(request));
   const secureCookie = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   if (guestId) {
@@ -345,15 +405,15 @@ const json = (request: Request, body: unknown, status = 200, guestId?: string, s
   }
   if (sessionToken !== undefined) {
     const cookie = sessionToken
-      ? sessionCookieHeader(request, sessionToken)
+      ? sessionCookieHeader(request, sessionToken, sessionRole)
       : `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secureCookie}`;
     headers.append("Set-Cookie", cookie);
   }
   return new Response(JSON.stringify(body), { status, headers });
 };
 
-const noStoreJson = (request: Request, body: unknown, status = 200, guestId?: string, sessionToken?: string) => {
-  const response = json(request, body, status, guestId, sessionToken);
+const noStoreJson = (request: Request, body: unknown, status = 200, guestId?: string, sessionToken?: string, sessionRole?: unknown) => {
+  const response = json(request, body, status, guestId, sessionToken, sessionRole);
   response.headers.set("Cache-Control", "no-store, max-age=0");
   return response;
 };
@@ -403,6 +463,84 @@ const parseBody = async (request: Request) => {
 };
 
 const textField = (value: unknown, maxLength: number) => String(value ?? "").trim().slice(0, maxLength);
+
+const strictTextInput = (value: unknown, maxLength: number, required = false) => {
+  if (value === undefined) return required ? null : "";
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  if (normalized.length > maxLength || (required && !normalized)) return null;
+  return normalized;
+};
+
+const strictTextFromBody = (body: Record<string, unknown>, key: string, fallback: unknown, maxLength: number, required = false) => (
+  strictTextInput(Object.prototype.hasOwnProperty.call(body, key) ? body[key] : fallback, maxLength, required)
+);
+
+const strictEmailInput = (value: unknown) => {
+  const email = strictTextInput(value, 254, true);
+  return email && /^\S+@\S+\.\S+$/.test(email) ? email.toLowerCase() : null;
+};
+
+const strictIntegerInput = (value: unknown, minimum: number, maximum: number, required = true) => {
+  if (value === undefined || value === null || value === "") return required ? null : undefined;
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string" && /^\d+$/.test(value.trim())
+      ? Number(value.trim())
+      : NaN;
+  return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
+};
+
+const strictNumberInput = (value: unknown, minimum: number, maximum: number, integer = false) => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value < minimum || value > maximum || (integer && !Number.isSafeInteger(value))) return null;
+  return value;
+};
+
+const strictDateInput = (value: unknown) => {
+  const date = strictTextInput(value, 10, true);
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ? null : date;
+};
+
+const strictTimeInput = (value: unknown) => {
+  const time = strictTextInput(value, 5, true);
+  return time && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : null;
+};
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => (
+  Boolean(value) && typeof value === "object" && !Array.isArray(value)
+);
+
+const readLimitedRequestBytes = async (request: Request, maxBytes: number) => {
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new RequestBodyTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+};
 
 const readPagination = (url: URL, defaultPageSize = 50) => {
   const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1));
@@ -477,6 +615,23 @@ const requestClientAddress = (request: Request) => (
   || "unknown"
 );
 
+const recordAdminAudit = async (env: Env, request: Request, admin: UserRow) => {
+  const url = new URL(request.url);
+  const targetId = (url.searchParams.get("id") || "").trim().slice(0, 100);
+  await env.DB.prepare(`
+    INSERT INTO admin_audit_logs (actor_user_id, actor_role, action, method, path, target_id, ip_hash)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+  `).bind(
+    admin.id,
+    String(admin.role || "").trim().toLowerCase(),
+    "admin_request",
+    request.method,
+    url.pathname,
+    targetId,
+    await sha256Hex(requestClientAddress(request)),
+  ).run();
+};
+
 const trustedRequestOrigin = (request: Request) => {
   const origin = request.headers.get("Origin")?.trim();
   if (origin) return ALLOWED_CORS_ORIGINS.has(origin);
@@ -496,22 +651,16 @@ const csrfRequestAllowed = (request: Request) => (
 const allowRateLimit = async (env: Env, request: Request, bucket: string, limit: number, windowSeconds: number, identity?: string) => {
   const rateKey = `${bucket}:${await sha256Hex(identity || requestClientAddress(request))}`;
   const now = Math.floor(Date.now() / 1000);
-  const row = await env.DB.prepare("SELECT request_count, window_started_at FROM public_rate_limits WHERE rate_key = ?1 LIMIT 1")
-    .bind(rateKey).first<{ request_count: number; window_started_at: number }>();
-  const windowStartedAt = Number(row?.window_started_at || 0);
-  const activeWindow = windowStartedAt > 0 && now - windowStartedAt < windowSeconds;
-  if (activeWindow && Number(row?.request_count || 0) >= limit) return false;
-  if (activeWindow) {
-    await env.DB.prepare("UPDATE public_rate_limits SET request_count = request_count + 1, updated_at = ?1 WHERE rate_key = ?2")
-      .bind(now, rateKey).run();
-  } else {
-    await env.DB.prepare(`
-      INSERT INTO public_rate_limits (rate_key, request_count, window_started_at, updated_at)
-      VALUES (?1, 1, ?2, ?2)
-      ON CONFLICT(rate_key) DO UPDATE SET request_count = 1, window_started_at = excluded.window_started_at, updated_at = excluded.updated_at
-    `).bind(rateKey, now).run();
-  }
-  return true;
+  const result = await env.DB.prepare(`
+    INSERT INTO public_rate_limits (rate_key, request_count, window_started_at, updated_at)
+    VALUES (?1, 1, ?2, ?2)
+    ON CONFLICT(rate_key) DO UPDATE SET
+      request_count = CASE WHEN public_rate_limits.window_started_at <= ?3 THEN 1 ELSE public_rate_limits.request_count + 1 END,
+      window_started_at = CASE WHEN public_rate_limits.window_started_at <= ?3 THEN excluded.window_started_at ELSE public_rate_limits.window_started_at END,
+      updated_at = excluded.updated_at
+    WHERE public_rate_limits.window_started_at <= ?3 OR public_rate_limits.request_count < ?4
+  `).bind(rateKey, now, now - windowSeconds, limit).run();
+  return Number(result.meta.changes || 0) > 0;
 };
 
 const clearRateLimit = async (env: Env, bucket: string, identity: string) => {
@@ -536,6 +685,7 @@ const cleanupScheduledData = async (env: Env) => {
     // operational orders, member accounts, addresses and point ledgers are
     // intentionally retained for business and legal review.
     env.DB.prepare("DELETE FROM legacy_records WHERE created_at < datetime('now', ?1)").bind(`-${legacyRetentionDays} days`),
+    env.DB.prepare("DELETE FROM admin_audit_logs WHERE created_at < datetime('now', '-730 days')"),
     env.DB.prepare("DELETE FROM public_rate_limits WHERE updated_at < ?1").bind(now - RATE_LIMIT_RETENTION_SECONDS),
   ]);
 };
@@ -698,9 +848,10 @@ const lineLoginResultUrl = (siteOrigin: string, returnTo: string, name: string, 
   return url.toString();
 };
 
-const sessionCookieHeader = (request: Request, sessionToken: string) => {
+const sessionCookieHeader = (request: Request, sessionToken: string, role?: unknown) => {
   const secureCookie = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${encodeURIComponent(sessionToken)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax${secureCookie}`;
+  const maxAge = isPrivilegedRole(role) ? ADMIN_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS;
+  return `${SESSION_COOKIE}=${encodeURIComponent(sessionToken)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secureCookie}`;
 };
 
 const lineStateCookieHeader = (request: Request, state: string) => {
@@ -804,12 +955,17 @@ const getSessionUser = async (env: Env, request: Request) => {
   if (!token) return null;
   const tokenHash = await hashSessionToken(token);
   return env.DB.prepare(`
-    SELECT u.id, u.name, u.email, u.phone, u.line_user_id, u.line_display_name, u.line_picture_url, u.line_status_message, u.role, u.password_salt, u.password_hash
+    SELECT u.id, u.name, u.email, u.phone, u.line_user_id, u.line_display_name, u.line_picture_url, u.line_status_message,
+           u.role, u.password_salt, u.password_hash, s.created_at AS session_created_at
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.token = ?1
       AND s.expires_at > unixepoch()
-  `).bind(tokenHash).first<UserRow>();
+  `).bind(tokenHash).first<UserRow & { session_created_at: string | null }>().then((session) => {
+    if (!session || !isPrivilegedRole(session.role)) return session;
+    const createdAt = Date.parse(`${String(session.session_created_at || "").replace(" ", "T")}Z`);
+    return Number.isFinite(createdAt) && createdAt + ADMIN_SESSION_TTL_SECONDS * 1000 > Date.now() ? session : null;
+  });
 };
 
 const publicUser = (user: UserRow) => ({
@@ -818,7 +974,7 @@ const publicUser = (user: UserRow) => ({
   email: user.email || "",
   phone: user.phone || "",
   role: user.role || "customer",
-  isAdmin: user.role === "admin",
+  isAdmin: isPrivilegedRole(user.role),
   lineProfile: {
     displayName: user.line_display_name || "",
     pictureUrl: user.line_picture_url || "",
@@ -1569,7 +1725,74 @@ const imageResponse = async (request: Request, env: Env) => {
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
   headers.set("cache-control", headers.get("cache-control") || "public, max-age=31536000, immutable");
+  headers.set("x-content-type-options", "nosniff");
   return new Response(object.body, { headers });
+};
+
+const imageSignatureMatches = async (file: File) => {
+  const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  const ascii = (start: number, length: number) => String.fromCharCode(...bytes.slice(start, start + length));
+  const png = bytes.length >= 8 && bytes.slice(0, 8).every((value, index) => value === [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a][index]);
+  const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const gif = bytes.length >= 6 && (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a");
+  const webp = bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP";
+  const avif = bytes.length >= 12 && ascii(4, 4) === "ftyp" && (ascii(8, 4) === "avif" || ascii(8, 4) === "avis");
+  return {
+    "image/png": png,
+    "image/jpeg": jpeg,
+    "image/gif": gif,
+    "image/webp": webp,
+    "image/avif": avif,
+  }[file.type] === true;
+};
+
+const imageOutputFormats: Record<string, ImageOutputOptions["format"]> = {
+  "image/avif": "image/avif",
+  "image/gif": "image/gif",
+  "image/jpeg": "image/jpeg",
+  "image/png": "image/png",
+  "image/webp": "image/webp",
+};
+
+const reencodeImageForStorage = async (env: Env, file: File) => {
+  const images = env.IMAGES;
+  if (!images) {
+    return { error: "圖片處理服務尚未設定。", status: 503 as const };
+  }
+
+  try {
+    const info = await images.info(file.stream());
+    if (info.format === "image/svg+xml" || !("width" in info) || !("height" in info)) {
+      return { error: "僅支援可解碼的點陣圖片。", status: 415 as const };
+    }
+    if (info.width <= 0 || info.height <= 0 || info.width * info.height > MAX_IMAGE_PIXELS) {
+      return { error: "圖片尺寸過大。", status: 413 as const };
+    }
+
+    const format = imageOutputFormats[file.type];
+    if (!format) return { error: "圖片格式不受支援。", status: 415 as const };
+
+    // Images input/output forces a real decode and re-encode before R2 storage.
+    // Keep the original supported format so existing public URLs remain stable.
+    const transformed = await images.input(file.stream()).output({
+      format,
+      ...(file.type === "image/gif" ? { anim: true } : {}),
+    });
+    return {
+      body: transformed.image(),
+      contentType: transformed.contentType(),
+      extension: {
+        "image/avif": "avif",
+        "image/gif": "gif",
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+      }[file.type] || "bin",
+    };
+  } catch (error) {
+    console.error("Image decode or re-encode failed", error instanceof Error ? error.message : String(error));
+    return { error: "圖片內容無法驗證或重新編碼。", status: 415 as const };
+  }
 };
 
 export default {
@@ -1781,6 +2004,17 @@ export default {
           `).bind(user.id).first<UserRow>();
         }
         if (!user) return Response.redirect(lineLoginPageUrl(config.siteOrigin, safeAccountReturnPath(stateRow.return_to), "LINE_LOGIN_ACCOUNT_FAILED"), 302);
+        if (isPrivilegedRole(user.role)) {
+          const response = new Response(null, {
+            status: 302,
+            headers: {
+              Location: lineLoginPageUrl(config.siteOrigin, safeAccountReturnPath(stateRow.return_to), "LINE_LOGIN_ADMIN_MFA_REQUIRED"),
+              "Cache-Control": "no-store, max-age=0",
+            },
+          });
+          response.headers.append("Set-Cookie", clearLineStateCookieHeader(request));
+          return response;
+        }
 
         if (hasProfilePlusAddress) {
           const existingAddress = await env.DB.prepare("SELECT id FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1").bind(user.id).first<{ id: number }>();
@@ -1804,11 +2038,11 @@ export default {
         }
 
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt()).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role)).run();
         const redirectUrl = lineLoginResultUrl(config.siteOrigin, safeAccountReturnPath(stateRow.return_to), "line_success", "1");
         const headers = new Headers({ Location: redirectUrl, "Cache-Control": "no-store, max-age=0" });
         headers.append("Set-Cookie", clearLineStateCookieHeader(request));
-        headers.append("Set-Cookie", sessionCookieHeader(request, sessionToken));
+        headers.append("Set-Cookie", sessionCookieHeader(request, sessionToken, user.role));
         return new Response(null, { status: 302, headers });
       }
 
@@ -1855,7 +2089,13 @@ export default {
       if (url.pathname === "/api/news" && request.method === "GET") {
         const id = url.searchParams.get("id");
         if (id) {
-          const result = await env.DB.prepare(`SELECT * FROM news WHERE is_published = 1 AND (id = ?1 OR slug = ?1) LIMIT 1`).bind(id).all<Record<string, unknown>>();
+          const result = await env.DB.prepare(`
+            SELECT * FROM news
+            WHERE is_published = 1
+              AND (publish_at IS NULL OR datetime(replace(publish_at, 'T', ' ')) <= CURRENT_TIMESTAMP)
+              AND (id = ?1 OR slug = ?1)
+            LIMIT 1
+          `).bind(id).all<Record<string, unknown>>();
           return json(request, { news: result.results.map(newsFromRow) });
         }
         const pagination = readPagination(url, 100);
@@ -1882,12 +2122,13 @@ export default {
         if (!(await allowRateLimit(env, request, "contact", 5, 15 * 60))) {
           return json(request, { error: "送出次數過多，請稍後再試。" }, 429);
         }
-        const name = textField(body.name, 120);
-        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
-        const phone = textField(body.phone, 50);
-        const subject = textField(body.subject || "外燴詢價", 200);
-        const message = textField(body.message || body.requests || "", 10000);
-        if (!name || !email || !message) return json(request, { error: "請填寫姓名、Email 與需求內容。" }, 400);
+        const name = strictTextFromBody(body, "name", undefined, 120, true);
+        const email = strictEmailInput(strictTextFromBody(body, "email", sessionUser?.email || "", 254, true));
+        const phone = strictTextFromBody(body, "phone", undefined, 50);
+        const subject = strictTextFromBody(body, "subject", "外燴詢價", 200, true);
+        const messageValue = Object.prototype.hasOwnProperty.call(body, "message") ? body.message : body.requests;
+        const message = strictTextInput(messageValue, 10000, true);
+        if (!name || !email || phone === null || !subject || !message) return json(request, { error: "請填寫有效的姓名、Email、電話與需求內容。" }, 400);
         await env.DB.prepare(`
           INSERT INTO engagement_records (record_type, payload_json)
           VALUES ('message', ?1)
@@ -1920,14 +2161,15 @@ export default {
           return noStoreJson(request, { error: "預約送出次數過多，請稍後再試。" }, 429);
         }
         const sessionUser = await getSessionUser(env, request);
-        const name = textField(body.name, 120);
-        const phone = textField(body.phone, 50);
-        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
-        const date = textField(body.date, 32);
-        const time = textField(body.time, 32);
-        const guests = textField(body.guests, 16);
-        const requests = textField(body.requests || body.specialRequests || "", 2000);
-        if (!name || !phone || !email || !date || !time) return json(request, { error: "請填寫完整的預約資料。" }, 400);
+        const name = strictTextFromBody(body, "name", undefined, 120, true);
+        const phone = strictTextFromBody(body, "phone", undefined, 50, true);
+        const email = strictEmailInput(strictTextFromBody(body, "email", sessionUser?.email || "", 254, true));
+        const date = strictDateInput(body.date);
+        const time = strictTimeInput(body.time);
+        const guests = strictIntegerInput(body.guests, 1, 100, true);
+        const requestValue = Object.prototype.hasOwnProperty.call(body, "requests") ? body.requests : body.specialRequests;
+        const requests = strictTextInput(requestValue, 2000, false);
+        if (!name || !phone || !email || !date || !time || guests === null || guests === undefined || requests === null) return json(request, { error: "請填寫有效的預約姓名、電話、Email、日期、時間與人數。" }, 400);
         await env.DB.prepare("INSERT INTO engagement_records (record_type, payload_json) VALUES ('reservation', ?1)")
           .bind(JSON.stringify({ name, phone, email, guests, date, time, requests })).run();
         return json(request, { reservation: { name, phone, email, guests, date, time, requests }, ok: true }, 201);
@@ -1939,8 +2181,8 @@ export default {
           return noStoreJson(request, { error: "訂閱送出次數過多，請稍後再試。" }, 429);
         }
         const sessionUser = await getSessionUser(env, request);
-        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
-        if (!email || !email.includes("@")) return json(request, { error: "請填寫有效的 Email。" }, 400);
+        const email = strictEmailInput(strictTextFromBody(body, "email", sessionUser?.email || "", 254, true));
+        if (!email) return json(request, { error: "請填寫有效的 Email。" }, 400);
         await env.DB.prepare("INSERT INTO engagement_records (record_type, payload_json) VALUES ('subscriber', ?1)")
           .bind(JSON.stringify({ email, status: "active" })).run();
         return json(request, { subscriber: { email, status: "active" }, ok: true }, 201);
@@ -1965,9 +2207,13 @@ export default {
 
       if (url.pathname.startsWith("/api/admin/")) {
         const admin = await getSessionUser(env, request);
-        if (!admin || admin.role !== "admin") {
+        const permission = adminPermissionForRequest(url.pathname, request.method);
+        if (!admin || !hasAdminPermission(admin, permission)) {
           return json(request, { error: "需要管理員權限。" }, 403);
         }
+        await recordAdminAudit(env, request, admin).catch(error => {
+          console.error("Admin audit log write failed", error instanceof Error ? error.message : String(error));
+        });
 
         if (url.pathname === "/api/admin/points/rules" && request.method === "GET") {
           const rule = await readMemberPointRule(env);
@@ -2013,7 +2259,8 @@ export default {
           const minimumOrderAmount = integer(body.minimumOrderAmount, 0, 0);
           const redeemPoints = integer(body.redeemPoints, 1, 1);
           const redeemAmount = integer(body.redeemAmount, 1, 0);
-          const description = String(body.description || "訂單完成後依規則發放紅利點數。").trim().slice(0, 500) || "訂單完成後依規則發放紅利點數。";
+          const description = strictTextInput(body.description === undefined ? "訂單完成後依規則發放紅利點數。" : body.description, 500, true);
+          if (!description) return json(request, { error: "紅利規則說明格式錯誤。" }, 400);
           await env.DB.prepare(`
             INSERT INTO member_point_rules
               (id, enabled, spend_amount, earn_points, minimum_order_amount,
@@ -2035,10 +2282,22 @@ export default {
 
         if (url.pathname === "/api/admin/images" && request.method === "POST") {
           const declaredLength = Number(request.headers.get("content-length") || 0);
-          if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_UPLOAD_BYTES) {
+          const contentType = request.headers.get("content-type") || "";
+          if (!/^multipart\/form-data;\s*boundary=/i.test(contentType)) {
+            return json(request, { error: "圖片上傳格式無效。" }, 415);
+          }
+          if (!Number.isSafeInteger(declaredLength) || declaredLength <= 0) {
+            return json(request, { error: "圖片上傳需要提供內容長度。" }, 411);
+          }
+          if (declaredLength > MAX_MULTIPART_BODY_BYTES) {
             return json(request, { error: "圖片上傳總容量不可超過 16 MB。" }, 413);
           }
-          const form = await request.formData();
+          const requestBytes = await readLimitedRequestBytes(request, MAX_MULTIPART_BODY_BYTES);
+          const form = await new Request(request.url, {
+            method: "POST",
+            headers: { "content-type": contentType },
+            body: requestBytes,
+          }).formData();
           const files = form.getAll("image").filter((value): value is File => value instanceof File && value.size > 0);
           if (!files.length) {
             return json(request, { error: "請選擇圖片檔案。" }, 400);
@@ -2046,25 +2305,20 @@ export default {
           if (files.length > MAX_IMAGE_FILES || files.reduce((total, file) => total + file.size, 0) > MAX_IMAGE_UPLOAD_BYTES) {
             return json(request, { error: "圖片上傳最多 10 張，總容量不可超過 16 MB。" }, 413);
           }
-          const extensions: Record<string, string> = {
-            "image/avif": "avif",
-            "image/gif": "gif",
-            "image/jpeg": "jpg",
-            "image/png": "png",
-            "image/webp": "webp",
-          };
           const requestedFolder = form.get("folder");
           const folder = typeof requestedFolder === "string"
             ? requestedFolder.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "news"
             : "news";
           const uploaded = [];
           for (const file of files) {
-            const extension = extensions[file.type];
-            if (!extension) return json(request, { error: "僅支援 JPG、PNG、WebP、GIF 或 AVIF 圖片。" }, 415);
+            if (!imageOutputFormats[file.type]) return json(request, { error: "僅支援 JPG、PNG、WebP、GIF 或 AVIF 圖片。" }, 415);
             if (file.size > 8 * 1024 * 1024) return json(request, { error: "單張圖片不可超過 8 MB。" }, 413);
-            const key = `${folder}/${Date.now()}-${crypto.randomUUID()}.${extension}`;
-            await env.BUCKET.put(`images/${key}`, file.stream(), {
-              httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
+            if (!(await imageSignatureMatches(file))) return json(request, { error: "圖片內容與檔案類型不符。" }, 415);
+            const processed = await reencodeImageForStorage(env, file);
+            if ("error" in processed) return json(request, { error: processed.error }, processed.status);
+            const key = `${folder}/${Date.now()}-${crypto.randomUUID()}.${processed.extension}`;
+            await env.BUCKET.put(`images/${key}`, processed.body, {
+              httpMetadata: { contentType: processed.contentType, cacheControl: "public, max-age=31536000, immutable" },
             });
             uploaded.push(`/images/${key}`);
           }
@@ -2101,7 +2355,8 @@ export default {
 
         if (url.pathname === "/api/admin/products" && (request.method === "POST" || request.method === "PATCH")) {
           const body = await parseBody(request);
-          const lookup = String(body.id || "").trim();
+          const lookup = strictTextInput(body.id, 100, true);
+          if (!lookup) return json(request, { error: "商品識別碼格式無效。" }, 400);
           const existing = request.method === "PATCH"
             ? await env.DB.prepare(`${productSelect} LEFT JOIN categories c ON c.id = p.category_id WHERE p.slug = ?1 OR CAST(p.id AS TEXT) = ?1 LIMIT 1`).bind(lookup).first<ProductRow>()
             : null;
@@ -2119,10 +2374,10 @@ export default {
           const submittedPriceTypes = submittedVariants.priceTypes && typeof submittedVariants.priceTypes === "object" && !Array.isArray(submittedVariants.priceTypes)
             ? submittedVariants.priceTypes as Record<string, unknown>
             : {};
-          const title = String(body.title ?? existing?.title ?? "").trim();
-          const categoryName = String(body.cat ?? existing?.category ?? "未分類").trim();
-          const price = Math.max(0, Math.round(Number(body.priceValue ?? body.price ?? submittedPriceTypes["特價"] ?? existing?.price ?? 0)));
-          const originalPrice = Math.max(0, Math.round(Number(
+          const title = strictTextInput(body.title ?? existing?.title ?? "", 200, true);
+          const categoryName = strictTextInput(body.cat ?? existing?.category ?? "未分類", 100, true);
+          const price = strictNumberInput(body.priceValue ?? body.price ?? submittedPriceTypes["特價"] ?? existing?.price ?? 0, 0, 100000000, true);
+          const originalPrice = strictNumberInput(
             body.originalPrice
               ?? body.priceOriginal
               ?? submittedPriceTypes["原價"]
@@ -2131,22 +2386,25 @@ export default {
               ?? existingPriceTypes["原價"]
               ?? (existing?.slug ? TOP_HOUSE_ORIGINAL_PRICE_BY_ID[existing.slug] : undefined)
               ?? price,
-          )));
-          const stock = Math.max(0, Math.round(Number(body.quantity ?? existing?.stock ?? 0)));
+            0,
+            100000000,
+            true,
+          );
+          const stock = strictNumberInput(body.quantity ?? existing?.stock ?? 0, 0, 1000000, true);
           const published = body.published !== undefined
             ? body.published !== false
             : request.method === "POST"
               ? true
               : existing?.is_active === 1;
-          const description = String(body.desc ?? existing?.description ?? existingMetadata.desc ?? existingMetadata.description ?? "").trim();
-          const size = String(body.size ?? body.spec ?? existingMetadata.size ?? existingMetadata.productSize ?? existingMetadata.spec ?? "").trim();
-          const storage = String(body.storage ?? body.storageMethod ?? existingMetadata.storage ?? existingMetadata.storageMethod ?? "").trim();
-          const other = String(body.other ?? body.otherNotes ?? existingMetadata.other ?? existingMetadata.otherNotes ?? "").trim();
+          const description = strictTextInput(body.desc ?? existing?.description ?? existingMetadata.desc ?? existingMetadata.description ?? "", 10000);
+          const size = strictTextInput(body.size ?? body.spec ?? existingMetadata.size ?? existingMetadata.productSize ?? existingMetadata.spec ?? "", 500);
+          const storage = strictTextInput(body.storage ?? body.storageMethod ?? existingMetadata.storage ?? existingMetadata.storageMethod ?? "", 500);
+          const other = strictTextInput(body.other ?? body.otherNotes ?? existingMetadata.other ?? existingMetadata.otherNotes ?? "", 2000);
           const dietary = body.dietary === undefined
             ? normalizeDietary(existingMetadata.dietary ?? existingMetadata.dietaryLabel)
             : normalizeDietary(body.dietary);
-          if (!title) return json(request, { error: "商品名稱不可為空白。" }, 400);
-          if (!Number.isFinite(price) || !Number.isFinite(originalPrice) || !Number.isFinite(stock)) return json(request, { error: "售價或庫存格式錯誤。" }, 400);
+          if (!title || !categoryName || description === null || size === null || storage === null || other === null) return json(request, { error: "商品文字欄位格式錯誤或超過長度限制。" }, 400);
+          if (price === null || originalPrice === null || stock === null) return json(request, { error: "售價或庫存格式錯誤。" }, 400);
 
           let category = await env.DB.prepare("SELECT id FROM categories WHERE name = ?1 OR slug = ?1 LIMIT 1").bind(categoryName).first<{ id: number }>();
           if (!category) {
@@ -2163,13 +2421,13 @@ export default {
           const imageValue = imageKey ? `/images/${imageKey}` : String(body.img ?? existingMetadata.img ?? "").trim();
           const metadata = JSON.stringify({
             ...existingMetadata,
-            sku: String(body.sku ?? existingMetadata.sku ?? "").trim(),
+            sku: strictTextInput(body.sku ?? existingMetadata.sku ?? "", 100) || "",
             spec: size,
             size,
             storage,
             other,
             dietary,
-            day: String(body.day ?? existingMetadata.day ?? "5").trim(),
+            day: strictTextInput(body.day ?? existingMetadata.day ?? "5", 20) || "5",
             img: imageValue,
             priceValue: price,
             originalPrice,
@@ -2208,7 +2466,8 @@ export default {
 
         if (url.pathname === "/api/admin/products" && request.method === "DELETE") {
           const body = await parseBody(request);
-          const lookup = String(body.id || "").trim();
+          const lookup = strictTextInput(body.id, 100, true);
+          if (!lookup) return json(request, { error: "商品識別碼格式無效。" }, 400);
           const row = await env.DB.prepare("SELECT id FROM products WHERE slug = ?1 OR CAST(id AS TEXT) = ?1 LIMIT 1").bind(lookup).first<{ id: number }>();
           if (!row) return json(request, { error: "找不到商品。" }, 404);
 
@@ -2244,15 +2503,19 @@ export default {
 
         if (url.pathname === "/api/admin/news" && (request.method === "POST" || request.method === "PATCH")) {
           const body = await parseBody(request);
-          const title = String(body.title || "").trim();
-          const content = String(body.content || "").trim();
-          const excerpt = String(body.excerpt || "").trim();
-          const category = String(body.category || "latest-news").trim();
-          const image = String(body.image || "").trim();
+          const title = strictTextInput(body.title, 200, true);
+          const content = strictTextInput(body.content, 50000, true);
+          const excerpt = strictTextInput(body.excerpt, 2000);
+          const category = strictTextInput(body.category === undefined ? "latest-news" : body.category, 100, true);
+          const image = strictTextInput(body.image, 1000);
           const layout = Array.isArray(body.layout) ? JSON.stringify(body.layout) : null;
-          const published = String(body.status || "draft") === "published";
-          const publishAt = String(body.publishAt || new Date().toISOString());
-          if (!title) return json(request, { error: "文章標題不可為空白。" }, 400);
+          const status = strictTextInput(body.status === undefined ? "draft" : body.status, 20, true);
+          const publishAt = strictTextInput(body.publishAt === undefined ? new Date().toISOString() : body.publishAt, 40, true);
+          const published = status === "published";
+          if (!title || !content || excerpt === null || !category || image === null || !status || !publishAt || !["draft", "published"].includes(status)) {
+            return json(request, { error: "消息欄位格式錯誤或超過長度限制。" }, 400);
+          }
+          if (Number.isNaN(Date.parse(publishAt))) return json(request, { error: "發布時間格式無效。" }, 400);
           if (request.method === "POST") {
             const id = `news-${Date.now().toString(36)}`;
             const slug = `${slugify(title)}-${id}`;
@@ -2263,7 +2526,8 @@ export default {
             const row = await env.DB.prepare("SELECT * FROM news WHERE id = ?1").bind(id).first<Record<string, unknown>>();
             return json(request, { news: row ? newsFromRow(row) : null }, 201);
           }
-          const id = String(body.id || "").trim();
+          const id = strictTextInput(body.id, 100, true);
+          if (!id) return json(request, { error: "消息識別碼格式無效。" }, 400);
           const exists = await env.DB.prepare("SELECT id FROM news WHERE id = ?1").bind(id).first<{ id: string }>();
           if (!exists) return json(request, { error: "找不到文章。" }, 404);
           await env.DB.prepare(`
@@ -2277,7 +2541,8 @@ export default {
 
         if (url.pathname === "/api/admin/news" && request.method === "DELETE") {
           const body = await parseBody(request);
-          const id = String(body.id || "").trim();
+          const id = strictTextInput(body.id, 100, true);
+          if (!id) return json(request, { error: "消息識別碼格式無效。" }, 400);
           await env.DB.prepare("DELETE FROM news WHERE id = ?1").bind(id).run();
           return json(request, { ok: true, id });
         }
@@ -2300,19 +2565,19 @@ export default {
 
         if (url.pathname === "/api/admin/coupons" && request.method === "POST") {
           const body = await parseBody(request);
-          const code = String(body.code || "").trim().toUpperCase();
-          const label = String(body.label || "").trim();
-          const type = String(body.type || "fixed").trim();
-          const value = Number(body.value ?? 0);
-          const min = Number(body.min ?? 0);
+          const rawCode = strictTextInput(body.code, 64, true);
+          const code = rawCode?.toUpperCase() || "";
+          const label = strictTextInput(body.label, 200, true);
+          const type = strictTextInput(body.type === undefined ? "fixed" : body.type, 20, true);
+          const value = strictNumberInput(body.value === undefined ? 0 : body.value, 0, 100000000);
+          const min = strictNumberInput(body.min === undefined ? 0 : body.min, 0, 100000000);
           if (
-            !code
+            !/^[A-Z0-9_-]{2,64}$/.test(code)
             || !label
+            || !type
             || !["fixed", "percent"].includes(type)
-            || !Number.isFinite(value)
-            || value < 0
-            || !Number.isFinite(min)
-            || min < 0
+            || value === null
+            || min === null
             || (type === "percent" && value > 100)
           ) return json(request, { error: "優惠碼資料格式錯誤。" }, 400);
           const existing = await env.DB.prepare("SELECT code FROM coupons WHERE code = ?1 LIMIT 1").bind(code).first<{ code: string }>();
@@ -2331,7 +2596,9 @@ export default {
 
         if (url.pathname === "/api/admin/coupons" && (request.method === "PATCH" || request.method === "DELETE")) {
           const body = await parseBody(request);
-          const code = String(body.code || "").trim().toUpperCase();
+          const rawCode = strictTextInput(body.code, 64, true);
+          const code = rawCode?.toUpperCase() || "";
+          if (!/^[A-Z0-9_-]{2,64}$/.test(code)) return json(request, { error: "優惠碼格式錯誤。" }, 400);
           if (request.method === "DELETE") await env.DB.prepare("DELETE FROM coupons WHERE code = ?1").bind(code).run();
           else await env.DB.prepare("UPDATE coupons SET enabled = ?1, updated_at = CURRENT_TIMESTAMP WHERE code = ?2").bind(body.enabled === false ? 0 : 1, code).run();
           const pagination = readPagination(url, 100);
@@ -2385,11 +2652,11 @@ export default {
 
         if (url.pathname === "/api/admin/orders/status" && request.method === "PATCH") {
           const body = await parseBody(request);
-          const orderId = String(body.orderId || "").trim();
-          const status = String(body.status || "processing").trim();
-          const trackingNumber = String(body.trackingNumber || "").trim();
+          const orderId = strictTextInput(body.orderId, 100, true);
+          const status = strictTextInput(body.status === undefined ? "processing" : body.status, 30, true);
+          const trackingNumber = strictTextInput(body.trackingNumber, 100);
           const allowedStatuses = ["created", "pending", "pending_payment", "processing", "shipped", "ready_for_pickup", "completed", "picked_up", "cancelled"];
-          if (!orderId || !allowedStatuses.includes(status)) return json(request, { error: "訂單狀態資料格式錯誤。" }, 400);
+          if (!orderId || !status || trackingNumber === null || !allowedStatuses.includes(status)) return json(request, { error: "訂單狀態資料格式錯誤。" }, 400);
           const existing = await env.DB.prepare("SELECT id, status FROM orders WHERE order_number = ?1 OR CAST(id AS TEXT) = ?1 LIMIT 1").bind(orderId).first<{ id: number; status: string }>();
           if (!existing) return json(request, { error: "找不到訂單。" }, 404);
           await env.DB.prepare(`UPDATE orders SET status = ?1, tracking_number = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3`)
@@ -2541,7 +2808,9 @@ export default {
         if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
           return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
         }
-        const lookup = textField(body.productId || body.title || "", 200);
+        const lookupValue = Object.prototype.hasOwnProperty.call(body, "productId") ? body.productId : body.title;
+        const lookup = strictTextInput(lookupValue, 200, true);
+        if (!lookup) return json(request, { error: "商品識別碼格式無效。" }, 400);
         const product = await findProduct(env, lookup);
         if (!product) return json(request, { error: "找不到此商品，請重新整理商品頁。" }, 404);
 
@@ -2557,7 +2826,8 @@ export default {
         const selectedOptions = variant ? { ...(variant.flavorCount > 1 ? { flavors: variant.flavors } : (variant.flavor ? { flavor: variant.flavor } : {})), size: variant.size, temperature: variant.temperature, sugar: variant.sugar } : {};
         const selectedVariantKey = variantKey(variant);
         const guestId = getGuestId(request);
-        const quantity = Math.min(99, Math.max(1, Number(body.qty || 1)));
+        const quantity = strictIntegerInput(body.qty, 1, 99, false);
+        if (quantity === null) return json(request, { error: "商品數量格式無效。" }, 400);
         await env.DB.prepare(`
           INSERT INTO cart_items (guest_id, product_id, variant_key, selected_options_json, quantity)
           VALUES (?1, ?2, ?3, ?4, ?5)
@@ -2574,17 +2844,19 @@ export default {
         if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
           return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
         }
-        const lookup = textField(body.productId || "", 200);
+        const lookup = strictTextInput(body.productId, 200, true);
+        if (!lookup) return json(request, { error: "商品識別碼格式無效。" }, 400);
         const product = await findProduct(env, lookup);
         if (!product) return json(request, { error: "購物車商品不存在。" }, 404);
         const guestId = getGuestId(request);
         const separator = lookup.indexOf("::");
         const selectedVariantKey = separator >= 0 ? lookup.slice(separator + 2) : "";
-        const quantity = Number(body.qty || 0);
-        if (request.method === "DELETE" || quantity <= 0) {
+        const quantity = strictIntegerInput(body.qty, 1, 99, request.method !== "DELETE");
+        if (quantity === null) return json(request, { error: "商品數量格式無效。" }, 400);
+        if (request.method === "DELETE" || quantity === undefined) {
           await env.DB.prepare("DELETE FROM cart_items WHERE guest_id = ?1 AND product_id = ?2 AND variant_key = ?3").bind(guestId, product.db_id, selectedVariantKey).run();
         } else {
-          await env.DB.prepare("UPDATE cart_items SET quantity = ?1, updated_at = CURRENT_TIMESTAMP WHERE guest_id = ?2 AND product_id = ?3 AND variant_key = ?4").bind(Math.min(99, quantity), guestId, product.db_id, selectedVariantKey).run();
+          await env.DB.prepare("UPDATE cart_items SET quantity = ?1, updated_at = CURRENT_TIMESTAMP WHERE guest_id = ?2 AND product_id = ?3 AND variant_key = ?4").bind(quantity, guestId, product.db_id, selectedVariantKey).run();
         }
         return json(request, await cartSummary(env, guestId), 200, guestId);
       }
@@ -2596,8 +2868,9 @@ export default {
         }
         const guestId = getGuestId(request);
         const cart = await cartSummary(env, guestId);
-        const shippingMethod = String(body.shippingMethod || "pickup");
-        if (!["pickup", "frozen"].includes(shippingMethod)) {
+        const shippingMethod = strictTextFromBody(body, "shippingMethod", "pickup", 20, true);
+        if (!shippingMethod) return json(request, { error: "物流方式格式無效。" }, 400, guestId);
+        if (!shippingMethod || !["pickup", "frozen"].includes(shippingMethod)) {
           return json(request, { error: "目前僅提供門市自取或冷藏宅配。" }, 400, guestId);
         }
         const shippingFee = shippingMethod === "frozen" ? frozenShippingFee(cart.items) : 0;
@@ -2619,15 +2892,21 @@ export default {
           return noStoreJson(request, { error: "註冊嘗試次數過多，請稍後再試。" }, 429);
         }
         const sessionUser = await getSessionUser(env, request);
-        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
-        const password = String(body.password || "");
-        const name = textField(body.name || email.split("@")[0] || "Customer", 120);
-        const phone = textField(body.phone, 50);
-        if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 12 || password.length > 128) {
+        const email = strictEmailInput(body.email);
+        const password = body.password;
+        const name = strictTextFromBody(body, "name", email?.split("@")[0] || "Customer", 120, true);
+        const phone = strictTextFromBody(body, "phone", undefined, 50);
+        if (!email || typeof password !== "string" || password.length < 12 || password.length > 128 || !name || phone === null) {
           return json(request, { error: "請填寫有效的 Email 與至少 12 碼密碼。" }, 400);
         }
         const existing = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 LIMIT 1").bind(email).first<{ id: number }>();
-        if (existing) return json(request, { error: "此 Email 已註冊。" }, 409);
+        if (existing) {
+          return noStoreJson(request, {
+            ok: true,
+            registered: false,
+            message: "若資料符合註冊條件，系統將提供下一步指示。",
+          }, 200);
+        }
 
         const credentials = await createPasswordHash(password);
         const inserted = await env.DB.prepare(`
@@ -2636,19 +2915,23 @@ export default {
         `).bind(name, email, phone, credentials.salt, credentials.hash).run();
         const userId = Number(inserted.meta.last_row_id);
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), userId, sessionExpiresAt()).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), userId, sessionExpiresAt("customer")).run();
         const user = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(userId).first<UserRow>();
         return json(request, { user: user ? publicUser(user) : null }, 201, undefined, sessionToken);
       }
 
       if (url.pathname === "/api/login" && request.method === "POST") {
         const body = await parseBody(request);
-        const login = String(body.login || body.email || "").trim().toLowerCase();
+        const login = strictTextInput(
+          Object.prototype.hasOwnProperty.call(body, "login") ? body.login : body.email,
+          254,
+          true,
+        )?.toLowerCase() || "";
         const ipAllowed = await allowRateLimit(env, request, "login", 10, 15 * 60);
         if (!ipAllowed) {
           return noStoreJson(request, { error: "登入嘗試次數過多，請 15 分鐘後再試。" }, 429);
         }
-        const password = String(body.password || "");
+        const password = typeof body.password === "string" ? body.password : "";
         const user = await env.DB.prepare(`
           SELECT id, name, email, phone, role, password_salt, password_hash,
                  totp_secret, totp_enabled, totp_setup_token_hash, totp_setup_expires_at
@@ -2667,11 +2950,14 @@ export default {
           return noStoreJson(request, { error: "帳號或密碼錯誤。" }, 401);
         }
 
-        if (user.role === "admin") {
+        if (isPrivilegedRole(user.role)) {
           const storedTotp = String(user.totp_secret || "").trim();
           const totp = storedTotp ? await decryptTotpSecret(env, storedTotp) : "";
-          const totpCodeInput = String(body.totp || body.totpCode || "").trim();
-          const setupToken = String(body.mfaSetupToken || "").trim();
+          const totpCodeInput = strictTextInput(
+            Object.prototype.hasOwnProperty.call(body, "totp") ? body.totp : body.totpCode,
+            20,
+          ) || "";
+          const setupToken = strictTextInput(body.mfaSetupToken, 200) || "";
           if (Number(user.totp_enabled || 0) === 1 && totp) {
             if (!totpCodeInput) {
               return noStoreJson(request, { error: "請輸入 Microsoft Authenticator 驗證碼。", mfaRequired: true }, 401);
@@ -2734,14 +3020,24 @@ export default {
         }
         if (accountRateIdentity) await clearRateLimit(env, "login-account", accountRateIdentity);
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt()).run();
-        return noStoreJson(request, { user: publicUser(user) }, 200, undefined, sessionToken);
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role)).run();
+        return noStoreJson(request, { user: publicUser(user) }, 200, undefined, sessionToken, user.role);
       }
 
       if (url.pathname === "/api/logout" && request.method === "POST") {
         const token = getCookie(request, SESSION_COOKIE);
         if (token) await env.DB.prepare("DELETE FROM sessions WHERE token = ?1").bind(await hashSessionToken(token)).run();
         return json(request, { ok: true }, 200, undefined, "");
+      }
+
+      if (url.pathname === "/api/logout-all" && request.method === "POST") {
+        const user = await getSessionUser(env, request);
+        if (!user) return json(request, { error: "尚未登入。" }, 401);
+        await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
+        const sessionToken = randomToken();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)")
+          .bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role)).run();
+        return noStoreJson(request, { ok: true, user: publicUser(user) }, 200, undefined, sessionToken, user.role);
       }
 
       if (url.pathname === "/api/me" && request.method === "GET") {
@@ -2762,9 +3058,10 @@ export default {
         const user = await getSessionUser(env, request);
         if (!user) return json(request, { error: "尚未登入。" }, 401);
         const body = await parseBody(request);
-        const email = textField(body.email || user.email || "", 254).toLowerCase();
-        const name = textField(body.name || user.name || "", 120);
-        const phone = textField(body.phone, 50);
+        const email = strictEmailInput(strictTextFromBody(body, "email", user.email || "", 254, true));
+        const name = strictTextFromBody(body, "name", user.name || "", 120, true);
+        const phone = strictTextFromBody(body, "phone", undefined, 50);
+        if (!email || !name || phone === null) return json(request, { error: "會員資料格式錯誤或超過長度限制。" }, 400);
         if (!/^\S+@\S+\.\S+$/.test(email)) return json(request, { error: "請填寫有效的 Email。" }, 400);
         const duplicate = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 AND id != ?2 LIMIT 1").bind(email, user.id).first<{ id: number }>();
         if (duplicate) return json(request, { error: "此 Email 已被其他會員使用。" }, 409);
@@ -2772,8 +3069,8 @@ export default {
         let hash = user.password_hash;
         const passwordChangeRequested = Object.prototype.hasOwnProperty.call(body, "password");
         if (passwordChangeRequested) {
-          const currentPassword = String(body.currentPassword || "");
-          const nextPassword = String(body.password || "");
+          const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
+          const nextPassword = typeof body.password === "string" ? body.password : "";
           if (nextPassword.length < 12 || nextPassword.length > 128) {
             return json(request, { error: "新密碼長度需介於 12 至 128 碼。" }, 400);
           }
@@ -2794,10 +3091,10 @@ export default {
           await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
           rotatedSessionToken = randomToken();
           await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)")
-            .bind(await hashSessionToken(rotatedSessionToken), user.id, sessionExpiresAt()).run();
+            .bind(await hashSessionToken(rotatedSessionToken), user.id, sessionExpiresAt(user.role)).run();
         }
         const updated = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(user.id).first<UserRow>();
-        return json(request, { user: updated ? publicUser(updated) : null }, 200, undefined, passwordChangeRequested ? rotatedSessionToken : undefined);
+        return json(request, { user: updated ? publicUser(updated) : null }, 200, undefined, passwordChangeRequested ? rotatedSessionToken : undefined, user.role);
       }
 
       if (url.pathname === "/api/address" && request.method === "PUT") {
@@ -2805,12 +3102,13 @@ export default {
         if (!user) return json(request, { error: "請先登入。" }, 401);
         const body = await parseBody(request);
         const values = [
-          textField(body.fullName, 120),
-          textField(body.phone, 50),
-          textField(body.address, 500),
-          textField(body.city, 100),
-          textField(body.zip, 20),
+          strictTextInput(body.fullName, 120, true),
+          strictTextInput(body.phone, 50, true),
+          strictTextInput(body.address, 500, true),
+          strictTextInput(body.city, 100, true),
+          strictTextInput(body.zip, 20, true),
         ];
+        if (values.some(value => !value)) return json(request, { error: "地址資料格式錯誤或超過長度限制。" }, 400);
         const existing = await env.DB.prepare("SELECT id FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1").bind(user.id).first<{ id: number }>();
         if (existing) {
           await env.DB.prepare(`UPDATE user_addresses SET full_name = ?1, phone = ?2, address = ?3, city = ?4, zip = ?5, updated_at = CURRENT_TIMESTAMP WHERE id = ?6`).bind(...values, existing.id).run();
@@ -2875,34 +3173,44 @@ export default {
 
       if (url.pathname === "/api/checkout" && request.method === "POST") {
         const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "checkout-ip", 30, 15 * 60))) {
+          return noStoreJson(request, { error: "結帳請求次數過多，請稍後再試。" }, 429);
+        }
         const guestId = getGuestId(request);
         const sessionUser = await getSessionUser(env, request);
         if (!sessionUser) return json(request, { error: "請先登入會員，再完成結帳，訂單才會同步到會員後台。" }, 401);
+        if (!(await allowRateLimit(env, request, "checkout-user", 10, 15 * 60, `user:${sessionUser.id}`))) {
+          return noStoreJson(request, { error: "結帳請求次數過多，請稍後再試。" }, 429);
+        }
         const cart = await cartSummary(env, guestId);
         if (!cart.items.length) return json(request, { error: "購物車是空的。" }, 400);
 
         const coupon = await couponDiscount(env, body.couponCode, cart.subtotal);
         if (coupon.error) return json(request, { error: coupon.error }, 400);
 
-        const shippingMethod = String(body.shippingMethod || "pickup");
-        if (!["pickup", "frozen"].includes(shippingMethod)) {
+        const shippingMethod = strictTextFromBody(body, "shippingMethod", "pickup", 20, true);
+        if (!shippingMethod || !["pickup", "frozen"].includes(shippingMethod)) {
           return json(request, { error: "物流方式無效。" }, 400);
         }
-        const fulfillmentDate = textField(body.fulfillmentDate, 32);
-        const requestedAddress = body.shippingAddress && typeof body.shippingAddress === "object"
-          ? body.shippingAddress as Record<string, unknown>
-          : {};
+        const fulfillmentDate = strictDateInput(body.fulfillmentDate);
+        const requestedAddress = body.shippingAddress === undefined
+          ? {}
+          : isPlainRecord(body.shippingAddress)
+            ? body.shippingAddress
+            : null;
+        if (!fulfillmentDate || !requestedAddress) return json(request, { error: "取貨／配送日期或地址格式無效。" }, 400);
         const savedAddress = sessionUser
           ? await env.DB.prepare("SELECT full_name AS fullName, phone, address, city, zip FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1").bind(sessionUser.id).first<Record<string, unknown>>()
           : null;
         const shippingAddress = { ...(savedAddress || {}), ...requestedAddress };
-        const name = textField(shippingAddress.fullName || sessionUser?.name || body.name, 120);
-        const email = textField(body.email || sessionUser?.email || "", 254).toLowerCase();
-        const phone = textField(shippingAddress.phone || sessionUser?.phone || body.phone, 50);
-        const address = textField(shippingAddress.address, 500);
-        const city = textField(shippingAddress.city, 100);
-        const zip = textField(shippingAddress.zip, 20);
-        if (!name || !/^\S+@\S+\.\S+$/.test(email) || !phone || !fulfillmentDate) {
+        const name = strictTextFromBody(shippingAddress, "fullName", sessionUser?.name || body.name, 120, true);
+        const email = strictEmailInput(Object.prototype.hasOwnProperty.call(body, "email") ? body.email : sessionUser?.email);
+        const phone = strictTextFromBody(shippingAddress, "phone", sessionUser?.phone || body.phone, 50, true);
+        const address = strictTextFromBody(shippingAddress, "address", "", 500);
+        const city = strictTextFromBody(shippingAddress, "city", "", 100);
+        const zip = strictTextFromBody(shippingAddress, "zip", "", 20);
+        const customerNote = strictTextInput(body.customerNote, 2000);
+        if (!name || !email || !phone || address === null || city === null || zip === null || customerNote === null) {
           return json(request, { error: "請填寫姓名、電子信箱、電話與取貨／配送日期。" }, 400);
         }
         if (shippingMethod !== "pickup" && (!address || !city || !zip)) {
@@ -2937,7 +3245,7 @@ export default {
           shippingMethod,
           addressJson,
           fulfillmentDate,
-          textField(body.customerNote, 2000),
+          customerNote || "",
           shippingFee,
           discount,
         ).run();
@@ -2983,10 +3291,16 @@ export default {
       }
 
       if (url.pathname === "/api/line-pay/request" && request.method === "POST") {
+        if (!(await allowRateLimit(env, request, "line-pay-ip", 30, 15 * 60))) {
+          return noStoreJson(request, { error: "付款請求次數過多，請稍後再試。" }, 429);
+        }
         const sessionUser = await getSessionUser(env, request);
         if (!sessionUser) return json(request, { error: "請先登入會員，再使用 LINE Pay 付款。" }, 401);
+        if (!(await allowRateLimit(env, request, "line-pay-user", 10, 15 * 60, `user:${sessionUser.id}`))) {
+          return noStoreJson(request, { error: "付款請求次數過多，請稍後再試。" }, 429);
+        }
         const body = await parseBody(request);
-        const orderId = String(body.orderId || "").trim();
+        const orderId = strictTextInput(body.orderId, 100, true);
         if (!orderId) return json(request, { error: "找不到待付款訂單。" }, 400);
 
         const row = await env.DB.prepare(`
@@ -2997,6 +3311,22 @@ export default {
         if (String(row.payment_status || "") === "pending" && String(row.payment_url || "").trim()) {
           return json(request, { orderId, paymentUrl: String(row.payment_url) });
         }
+        if (["requesting", "confirming"].includes(String(row.payment_status || ""))) {
+          const claimedAt = Date.parse(String(row.payment_request_claimed_at || row.payment_confirm_claimed_at || ""));
+          if (Number.isFinite(claimedAt) && claimedAt > Date.now() - 5 * 60 * 1000) {
+            return noStoreJson(request, { error: "此訂單付款正在建立中，請稍候再試。" }, 409);
+          }
+          await env.DB.prepare(`
+            UPDATE orders
+            SET payment_status = CASE WHEN payment_status = 'confirming' THEN 'pending' ELSE 'unpaid' END,
+                payment_request_claimed_at = NULL, payment_confirm_claimed_at = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?1 AND payment_status IN ('requesting', 'confirming')
+          `).bind(row.id).run();
+        }
+        if (!(await allowRateLimit(env, request, "line-pay-order", 3, 60 * 60, `user:${sessionUser.id}:order:${orderId}`))) {
+          return noStoreJson(request, { error: "此訂單付款請求次數過多，請稍後再試。" }, 429);
+        }
 
         const config = linePayConfig(env);
         if (!config.channelId || !config.channelSecret) {
@@ -3004,7 +3334,21 @@ export default {
         }
         const amount = Math.round(Number(row.total_amount || 0));
         if (!Number.isFinite(amount) || amount <= 0) return json(request, { error: "訂單金額無效。" }, 400);
-        const paymentRequestId = `${orderId}-${randomToken().slice(0, 12)}`;
+        const claimed = await env.DB.prepare(`
+          UPDATE orders
+          SET payment_status = 'requesting', payment_request_claimed_at = CURRENT_TIMESTAMP,
+              payment_confirm_claimed_at = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?1 AND user_id = ?2 AND payment_status NOT IN ('paid', 'requesting', 'confirming')
+        `).bind(row.id, sessionUser.id).run();
+        if (!claimed.meta.changes) return noStoreJson(request, { error: "此訂單付款正在建立中，請稍候再試。" }, 409);
+        const paymentRequestId = `${orderId}-${randomToken()}`;
+        const callbackToken = randomToken();
+        const callbackTokenHash = await sha256Hex(callbackToken);
+        const paymentCallbackExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+        const confirmUrl = new URL("/api/line-pay/confirm", config.siteOrigin);
+        const cancelUrl = new URL("/api/line-pay/cancel", config.siteOrigin);
+        confirmUrl.searchParams.set("callbackToken", callbackToken);
+        cancelUrl.searchParams.set("callbackToken", callbackToken);
         const paymentBody = {
           amount,
           currency: "TWD",
@@ -3015,8 +3359,8 @@ export default {
             products: [{ id: orderId, name: `森森點心坊訂單 ${orderId}`, quantity: 1, price: amount }],
           }],
           redirectUrls: {
-            confirmUrl: `${config.siteOrigin}/api/line-pay/confirm`,
-            cancelUrl: `${config.siteOrigin}/api/line-pay/cancel`,
+            confirmUrl: confirmUrl.toString(),
+            cancelUrl: cancelUrl.toString(),
           },
         };
         const result = await callLinePay(env, `${LINE_PAY_API_PATH}/request`, paymentBody);
@@ -3025,15 +3369,24 @@ export default {
         const paymentUrl = String(((info.paymentUrl || {}) as Record<string, unknown>).web || "").trim();
         const transactionId = String(info.transactionId || "").trim();
         if (returnCode !== "0000" || !paymentUrl || !transactionId) {
-          console.error("LINE Pay request failed", { returnCode, message: result.returnMessage || result.statusMessage });
+          console.error(JSON.stringify({
+            event: "payment_request_failed",
+            provider: "line_pay",
+            returnCode: returnCode.slice(0, 32),
+            at: new Date().toISOString(),
+          }));
+          await env.DB.prepare("UPDATE orders SET payment_status = 'unpaid', payment_request_claimed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status = 'requesting'").bind(row.id).run();
           return json(request, { error: "目前無法連線到 LINE Pay，請稍後再試。" }, 502);
         }
-        await env.DB.prepare(`
+        const stored = await env.DB.prepare(`
           UPDATE orders
           SET payment_method = 'linepay', payment_status = 'pending', payment_transaction_id = ?1,
-              payment_request_id = ?2, payment_url = ?3, status = 'pending_payment', updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?4
-        `).bind(transactionId, paymentRequestId, paymentUrl, row.id).run();
+              payment_request_id = ?2, payment_url = ?3, payment_callback_expires_at = ?4,
+              payment_callback_used_at = NULL, payment_callback_token_hash = ?5,
+              payment_request_claimed_at = NULL, status = 'pending_payment', updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?6 AND payment_status = 'requesting'
+        `).bind(transactionId, paymentRequestId, paymentUrl, paymentCallbackExpiresAt, callbackTokenHash, row.id).run();
+        if (!stored.meta.changes) return noStoreJson(request, { error: "付款狀態已變更，請重新整理訂單。" }, 409);
         return json(request, { orderId, paymentUrl });
       }
 
@@ -3046,20 +3399,50 @@ export default {
         if (!row || !transactionId || String(row.payment_transaction_id || "") !== transactionId) {
           return paymentRedirect(env, String(row?.order_number || ""), "failed");
         }
-        if (String(row.payment_status || "") === "paid") return paymentRedirect(env, String(row.order_number), "success");
-
-        const amount = Math.round(Number(row.total_amount || 0));
-        const result = await callLinePay(env, `${LINE_PAY_API_PATH}/${encodeURIComponent(transactionId)}/confirm`, { amount, currency: "TWD" });
-        if (String(result.returnCode || "") !== "0000") {
-          console.error("LINE Pay confirmation failed", { returnCode: result.returnCode, message: result.returnMessage || result.statusMessage });
-          await env.DB.prepare("UPDATE orders SET payment_status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?1").bind(row.id).run();
+        const callbackToken = strictTextInput(url.searchParams.get("callbackToken"), 200, true);
+        const callbackTokenHash = String(row.payment_callback_token_hash || "").trim();
+        if (callbackTokenHash && (!callbackToken || !secureStringEqual(await sha256Hex(callbackToken), callbackTokenHash))) {
           return paymentRedirect(env, String(row.order_number), "failed");
         }
-        await env.DB.prepare(`
+        if (String(row.payment_status || "") === "paid") return paymentRedirect(env, String(row.order_number), "success");
+        const callbackExpiresAt = Date.parse(String(row.payment_callback_expires_at || ""));
+        if (!Number.isFinite(callbackExpiresAt) || callbackExpiresAt <= Date.now() || String(row.payment_callback_used_at || "")) {
+          return paymentRedirect(env, String(row.order_number), "failed");
+        }
+
+        const amount = Math.round(Number(row.total_amount || 0));
+        if (!Number.isFinite(amount) || amount <= 0) return paymentRedirect(env, String(row.order_number), "failed");
+        if (String(row.payment_status || "") === "confirming") {
+          const claimedAt = Date.parse(String(row.payment_confirm_claimed_at || ""));
+          if (Number.isFinite(claimedAt) && claimedAt > Date.now() - 5 * 60 * 1000) {
+            return paymentRedirect(env, String(row.order_number), "failed");
+          }
+          await env.DB.prepare("UPDATE orders SET payment_status = 'pending', payment_confirm_claimed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status = 'confirming'").bind(row.id).run();
+        }
+        const claimed = await env.DB.prepare(`
           UPDATE orders
-          SET status = 'processing', payment_status = 'paid', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?1
+          SET payment_status = 'confirming', payment_confirm_claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?1 AND payment_status = 'pending' AND payment_callback_used_at IS NULL
         `).bind(row.id).run();
+        if (!claimed.meta.changes) return paymentRedirect(env, String(row.order_number), "success");
+        const result = await callLinePay(env, `${LINE_PAY_API_PATH}/${encodeURIComponent(transactionId)}/confirm`, { amount, currency: "TWD" });
+        if (String(result.returnCode || "") !== "0000") {
+          console.error(JSON.stringify({
+            event: "payment_confirmation_failed",
+            provider: "line_pay",
+            returnCode: String(result.returnCode || "").slice(0, 32),
+            at: new Date().toISOString(),
+          }));
+          await env.DB.prepare("UPDATE orders SET payment_status = 'failed', payment_callback_used_at = CURRENT_TIMESTAMP, payment_confirm_claimed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status = 'confirming' AND payment_callback_used_at IS NULL").bind(row.id).run();
+          return paymentRedirect(env, String(row.order_number), "failed");
+        }
+        const finalized = await env.DB.prepare(`
+          UPDATE orders
+          SET status = 'processing', payment_status = 'paid', paid_at = CURRENT_TIMESTAMP,
+              payment_callback_used_at = CURRENT_TIMESTAMP, payment_confirm_claimed_at = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?1 AND payment_status = 'confirming' AND payment_callback_used_at IS NULL
+        `).bind(row.id).run();
+        if (!finalized.meta.changes) return paymentRedirect(env, String(row.order_number), "success");
         const items = await env.DB.prepare(`
           SELECT oi.product_name AS title, oi.price AS priceValue, oi.quantity AS qty
           FROM order_items oi
@@ -3072,9 +3455,17 @@ export default {
       if (url.pathname === "/api/line-pay/cancel" && request.method === "GET") {
         const paymentRequestId = String(url.searchParams.get("orderId") || "").trim();
         const row = paymentRequestId
-          ? await env.DB.prepare("SELECT id, order_number FROM orders WHERE payment_request_id = ?1 LIMIT 1").bind(paymentRequestId).first<{ id: number; order_number: string }>()
+          ? await env.DB.prepare("SELECT id, order_number, payment_status, payment_callback_expires_at, payment_callback_used_at, payment_callback_token_hash FROM orders WHERE payment_request_id = ?1 LIMIT 1").bind(paymentRequestId).first<{ id: number; order_number: string; payment_status: string; payment_callback_expires_at: string | null; payment_callback_used_at: string | null; payment_callback_token_hash: string | null }>()
           : null;
-        if (row) await env.DB.prepare("UPDATE orders SET payment_status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status != 'paid'").bind(row.id).run();
+        const callbackToken = strictTextInput(url.searchParams.get("callbackToken"), 200, true);
+        const callbackTokenHash = String(row?.payment_callback_token_hash || "").trim();
+        const callbackExpiresAt = Date.parse(String(row?.payment_callback_expires_at || ""));
+        if (row && callbackTokenHash && (!callbackToken || !secureStringEqual(await sha256Hex(callbackToken), callbackTokenHash))) {
+          return paymentRedirect(env, String(row.order_number || ""), "failed");
+        }
+        if (row && row.payment_status === "pending" && Number.isFinite(callbackExpiresAt) && callbackExpiresAt > Date.now() && !row.payment_callback_used_at) {
+          await env.DB.prepare("UPDATE orders SET payment_status = 'cancelled', payment_callback_used_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status != 'paid' AND payment_callback_used_at IS NULL").bind(row.id).run();
+        }
         return paymentRedirect(env, String(row?.order_number || ""), "cancelled");
       }
 

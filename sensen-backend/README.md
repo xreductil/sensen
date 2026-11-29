@@ -9,12 +9,16 @@
 
 後端只提供 API 與 LINE 登入回呼。員工後台頁面位於 `frontend/admin/`，由前端服務提供；舊的 `http://127.0.0.1:8081/admin/...` 路徑會重新導向到前端服務。
 
-啟動：
+啟動（預設停用）：
 
 ```bash
 cd sensen-backend
-node server.js
+ENABLE_LEGACY_BACKEND=true node server.js
 ```
+
+此舊本機後端不屬於正式網站流量，預設拒絕啟動，以避免誤部署。只有在明確進行本機相容性測試時才設定 `ENABLE_LEGACY_BACKEND=true`。
+
+此後端不支援管理員登入與完整 MFA。啟動時若本機資料含有任何管理角色，會直接拒絕啟動；請使用正式 Worker API 完成管理員密碼與 TOTP 登入。舊後端僅適合沒有管理員資料的會員／購物流程相容性測試。
 
 預設 API 位址：`http://127.0.0.1:8081`。
 

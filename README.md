@@ -12,19 +12,34 @@
 npm run dev
 ```
 
-這會同時啟動前端 `http://127.0.0.1:3000` 與後端 API `http://127.0.0.1:8081`。
+預設只啟動前端 `http://127.0.0.1:3000`；舊本機後端已停用，避免誤用或誤部署。
 看到啟動訊息後，用瀏覽器開啟 <http://127.0.0.1:3000>。
 
-若要分開啟動，可使用兩個終端機：
+若只需要前端，也可直接啟動：
 
 ```bash
 npm run frontend
-npm run backend
+```
+
+如需刻意測試舊本機後端，必須明確啟用：
+
+```bash
+ENABLE_LEGACY_BACKEND=true npm run backend
+```
+
+或：
+
+```bash
+ENABLE_LEGACY_BACKEND=true npm run dev
 ```
 
 前端服務提供 `site/` 與 `frontend/admin/` 的頁面，並將 `/api/*` 代理給後端；後端服務只提供 API 與 LINE 登入回呼，不再直接提供 HTML 管理介面。
 
+管理員帳號復原僅能透過 `sensen-api/scripts/rotate-admin-password.mjs` 的 break-glass 流程處理。執行前必須設定 `ADMIN_EMAIL`、`BREAK_GLASS_OPERATOR` 與 `BREAK_GLASS_REASON`；腳本只會處理 `role = 'admin'`，撤銷該帳號所有 Session，並將操作寫入 `admin_security_events`。請勿把產生的密碼寫入聊天、日誌或版本庫。
+
 Vercel 部署前台時會執行 `npm run build`，並使用 `site/` 作為輸出目錄；設定已寫在 `vercel.json`。`/api/*` 與 `/images/*` 會代理至 Cloudflare Worker；Worker 使用 D1 提供資料 API，使用 R2 提供圖片。正式部署前先執行 `npm run upload-assets` 將 `data/images/` 與後台圖片上傳至 `sensen-images`，再部署 Worker。
+
+後台圖片上傳會先經 Wrangler `IMAGES` binding 的 Cloudflare Images 解碼與重新編碼，再寫入 R2；設定位於 `sensen-api/wrangler.jsonc`，正式帳號必須啟用可用的 Cloudflare Images／Transformations 服務。若 `IMAGES` binding 未就緒，上傳 API 會回傳 `503`，不會將未處理的原始檔案寫入 R2。
 
 ## 重新產生整站
 

@@ -119,6 +119,11 @@ const ORDER_EMAIL_FROM = process.env.ORDER_EMAIL_FROM || '森森點心坊 <order
 const IS_PRODUCTION = ['production', 'prod'].includes(String(process.env.NODE_ENV || process.env.PATRIA_ENV || '').toLowerCase())
   || String(process.env.VERCEL_ENV || '').toLowerCase() === 'production'
   || String(process.env.CF_PAGES || '') === '1';
+const LEGACY_BACKEND_ENABLED = /^(1|true|yes)$/i.test(String(process.env.ENABLE_LEGACY_BACKEND || '').trim());
+if (!LEGACY_BACKEND_ENABLED) {
+  console.error('Legacy sensen-backend is disabled. Set ENABLE_LEGACY_BACKEND=true only for intentional local testing.');
+  process.exit(1);
+}
 if (IS_PRODUCTION && !process.env.SESSION_SECRET) {
   throw new Error('SESSION_SECRET is required in production.');
 }
@@ -128,6 +133,8 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const SESSION_COOKIE = IS_PRODUCTION ? '__Host-patria_session' : 'patria_session';
 const GUEST_COOKIE = IS_PRODUCTION ? '__Host-patria_guest' : 'patria_guest';
 const COOKIE_SECURE = IS_PRODUCTION || process.env.COOKIE_SECURE === 'true';
+const MEMBER_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const DEFAULT_FRONTEND_ORIGIN = 'http://127.0.0.1:3000';
 const ALLOWED_ORIGINS = new Set(
   (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_ORIGIN || process.env.VITE_API_BASE_URL || DEFAULT_FRONTEND_ORIGIN)
@@ -150,6 +157,15 @@ const DEFAULT_COUPONS = [
 ];
 
 if (!fs.existsSync(DB_PATH)) writeDb({ users: [], sessions: {}, sessionStorageVersion: 2, lineStates: {}, lineTickets: {}, guestCarts: {}, userCarts: {}, orders: [], productOverrides: {}, productAdditions: [], deletedProducts: [], reservations: [], messages: [], subscribers: [], searches: [], coupons: DEFAULT_COUPONS, news: [] });
+
+// This deprecated backend has no complete MFA implementation. Refuse to start
+// if its local data contains any privileged account, so an explicit opt-in
+// cannot accidentally expose an administrator password-only login path.
+const legacyStartupUsers = readDb().users;
+if (legacyStartupUsers.some(isAdminUser)) {
+  console.error('Legacy sensen-backend refuses to start while privileged accounts exist. Use the Worker API for administrator access.');
+  process.exit(1);
+}
 
 function readDb() {
   const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
@@ -204,7 +220,13 @@ function hashSessionToken(sessionToken) {
 }
 
 function saveSession(db, sessionToken, userId) {
-  db.sessions[hashSessionToken(sessionToken)] = { userId, createdAt: new Date().toISOString() };
+  const user = db.users.find(item => item.id === userId);
+  const privileged = ['admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager'].includes(String(user?.role || '').trim().toLowerCase());
+  db.sessions[hashSessionToken(sessionToken)] = {
+    userId,
+    createdAt: new Date().toISOString(),
+    expiresAt: Date.now() + (privileged ? ADMIN_SESSION_TTL_SECONDS : MEMBER_SESSION_TTL_SECONDS) * 1000
+  };
 }
 
 function corsHeaders(req) {
@@ -355,8 +377,9 @@ function cookieOptions(maxAge) {
   return 'HttpOnly; Path=/; SameSite=Lax; Max-Age=' + maxAge + (COOKIE_SECURE ? '; Secure' : '');
 }
 
-function sessionCookie(sessionToken) {
-  return SESSION_COOKIE + '=' + encodeURIComponent(signedCookieValue(sessionToken)) + '; ' + cookieOptions(30 * 24 * 60 * 60);
+function sessionCookie(sessionToken, role = 'customer') {
+  const privileged = ['admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager'].includes(String(role || '').trim().toLowerCase());
+  return SESSION_COOKIE + '=' + encodeURIComponent(signedCookieValue(sessionToken)) + '; ' + cookieOptions(privileged ? ADMIN_SESSION_TTL_SECONDS : MEMBER_SESSION_TTL_SECONDS);
 }
 
 function clearSessionCookie() {
@@ -442,7 +465,11 @@ function getAuth(req, db) {
   const session = sessionKey && db.sessions[sessionKey];
   if (!session) return null;
   const user = db.users.find(u => u.id === session.userId);
-  return user ? { user, sessionToken, sessionKey } : null;
+  if (!user) return null;
+  const privileged = ['admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager'].includes(String(user.role || '').trim().toLowerCase());
+  const fallbackExpiry = Date.parse(String(session.createdAt || "")) + (privileged ? ADMIN_SESSION_TTL_SECONDS : MEMBER_SESSION_TTL_SECONDS) * 1000;
+  const expiresAt = Number(session.expiresAt || fallbackExpiry);
+  return Number.isFinite(expiresAt) && expiresAt > Date.now() ? { user, sessionToken, sessionKey } : null;
 }
 
 function getGuestId(req, res) {
@@ -459,20 +486,44 @@ function normalizeUser(user) {
   return {
     ...user,
     role,
-    isAdmin: user.isAdmin === true || role === 'admin'
+    isAdmin: user.isAdmin === true || ['admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager'].includes(role)
   };
 }
 
+const ADMIN_ROLE_PERMISSIONS = {
+  admin: new Set(['*']),
+  viewer: new Set(['dashboard:read', 'content:read', 'inventory:read', 'orders:read', 'customers:read', 'engagement:read', 'marketing:read', 'loyalty:read']),
+  support: new Set(['dashboard:read', 'orders:read', 'orders:write', 'customers:read', 'engagement:read']),
+  content_manager: new Set(['dashboard:read', 'content:read', 'content:write', 'inventory:read', 'inventory:write']),
+  order_manager: new Set(['dashboard:read', 'orders:read', 'orders:write', 'customers:read', 'engagement:read']),
+  marketing_manager: new Set(['dashboard:read', 'marketing:read', 'marketing:write'])
+};
+
 function isAdminUser(user) {
-  return Boolean(user && (user.isAdmin === true || user.role === 'admin'));
+  return Boolean(user && (user.isAdmin === true || Object.prototype.hasOwnProperty.call(ADMIN_ROLE_PERMISSIONS, String(user.role || '').trim().toLowerCase())));
 }
 
-function requireAdmin(res, auth) {
+function adminPermissionForRequest(pathName, method) {
+  if (pathName === '/api/admin/summary') return 'dashboard:read';
+  if (pathName === '/api/admin/points/rules') return method === 'GET' ? 'loyalty:read' : 'loyalty:write';
+  if (pathName === '/api/admin/images' || pathName === '/api/admin/news') return method === 'GET' ? 'content:read' : 'content:write';
+  if (pathName === '/api/admin/products' || pathName === '/api/admin/categories') return method === 'GET' ? 'inventory:read' : 'inventory:write';
+  if (pathName === '/api/admin/orders') return 'orders:read';
+  if (pathName === '/api/admin/orders/status') return 'orders:write';
+  if (pathName === '/api/admin/customers') return 'customers:read';
+  if (pathName === '/api/admin/engagement') return 'engagement:read';
+  if (pathName === '/api/admin/coupons') return method === 'GET' ? 'marketing:read' : 'marketing:write';
+  return 'admin:read';
+}
+
+function requireAdmin(res, auth, permission = 'admin:read') {
   if (!auth) {
     send(res, 401, { error: 'Admin login required.' });
     return false;
   }
-  if (!isAdminUser(auth.user)) {
+  const role = String(auth.user.role || '').trim().toLowerCase();
+  const permissions = ADMIN_ROLE_PERMISSIONS[role];
+  if (!permissions || (!permissions.has('*') && !permissions.has(permission))) {
     send(res, 403, { error: 'Administrator role required.' });
     return false;
   }
@@ -975,7 +1026,7 @@ async function handleApi(req, res) {
 
   try {
     if (!checkRateLimit(req, res, url.pathname)) return;
-    if (url.pathname.startsWith('/api/admin/') && !requireAdmin(res, auth)) return;
+    if (url.pathname.startsWith('/api/admin/') && !requireAdmin(res, auth, adminPermissionForRequest(url.pathname, req.method))) return;
     if (req.method === 'POST' && url.pathname === '/api/admin/images') {
       try {
         const upload = await readMultipartImage(req);
@@ -1282,7 +1333,7 @@ async function handleApi(req, res) {
       saveSession(db, sessionToken, user.id);
       mergeGuestCart(db, user.id, guestId);
       writeDb(db);
-      return send(res, 201, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken) });
+      return send(res, 201, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken, user.role) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/login') {
@@ -1290,11 +1341,12 @@ async function handleApi(req, res) {
       const password = String(body.password || '');
       const user = db.users.find(u => u.email === login || u.name.toLowerCase() === login);
       if (!user || !verifyPassword(password, user)) return send(res, 401, { error: 'Invalid login or password.' });
+      if (isAdminUser(user)) return send(res, 403, { error: 'Legacy backend does not support privileged login. Use the Worker API with MFA.' });
       const sessionToken = token();
       saveSession(db, sessionToken, user.id);
       mergeGuestCart(db, user.id, guestId);
       writeDb(db);
-      return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken) });
+      return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken, user.role) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/auth/line/exchange') {
@@ -1304,17 +1356,29 @@ async function handleApi(req, res) {
       delete db.lineTickets[ticket];
       const user = db.users.find(item => item.id === entry.userId);
       if (!user) return send(res, 401, { error: 'LINE session is no longer available.' });
+      if (isAdminUser(user)) return send(res, 403, { error: 'LINE Login is not available for staff accounts. Use password and MFA.' });
       const sessionToken = token();
       saveSession(db, sessionToken, user.id);
       mergeGuestCart(db, user.id, guestId);
       writeDb(db);
-      return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken) });
+      return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken, user.role) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/logout') {
       if (auth) delete db.sessions[auth.sessionKey];
       writeDb(db);
       return send(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/logout-all') {
+      if (!auth) return send(res, 401, { error: 'Not logged in.' });
+      for (const [sessionKey, session] of Object.entries(db.sessions)) {
+        if (session.userId === auth.user.id) delete db.sessions[sessionKey];
+      }
+      const sessionToken = token();
+      saveSession(db, sessionToken, auth.user.id);
+      writeDb(db);
+      return send(res, 200, { ok: true, user: publicUser(auth.user) }, { 'Set-Cookie': sessionCookie(sessionToken, auth.user.role) });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/me') {
@@ -1347,7 +1411,7 @@ async function handleApi(req, res) {
         saveSession(db, rotatedSessionToken, auth.user.id);
       }
       writeDb(db);
-      return send(res, 200, { user: publicUser(auth.user) }, rotatedSessionToken ? { 'Set-Cookie': sessionCookie(rotatedSessionToken) } : {});
+      return send(res, 200, { user: publicUser(auth.user) }, rotatedSessionToken ? { 'Set-Cookie': sessionCookie(rotatedSessionToken, auth.user.role) } : {});
     }
 
     if (req.method === 'GET' && url.pathname === '/api/cart') {
@@ -1732,6 +1796,8 @@ async function handleLineCallback(req, res) {
       user.name = String(lineProfile.name || user.name || 'LINE Customer').trim();
       user.linePictureUrl = lineProfile.avatar || user.linePictureUrl || '';
     }
+
+    if (isAdminUser(user)) return lineCallbackPage(res, 'LINE Login is not available for staff accounts. Use password and MFA.');
 
     const ticket = token();
     db.lineTickets[ticket] = { userId: user.id, expiresAt: Date.now() + 5 * 60 * 1000 };

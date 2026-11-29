@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "sensen-api",
   "main": "src/index.ts",
-  "compatibility_date": "2026-08-21",
+  "compatibility_date": "2026-11-29",
   "triggers": {
     "crons": ["*/15 * * * *"]
   },
@@ -41,4 +41,8 @@
       "bucket_name": "sensen-images"
     }
   ],
+  "images": {
+    "binding": "IMAGES",
+    "remote": true
+  }
 }
