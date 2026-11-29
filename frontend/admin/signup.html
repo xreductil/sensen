@@ -46,14 +46,13 @@
 
         <div class="mb-3">
           <label for="password" class="form-label">Password</label>
-          <div class="password-field"><input id="password" type="password" class="form-control" placeholder="Create a password" required minlength="6"><button class="password-toggle" type="button" data-password-toggle="password" aria-label="顯示密碼" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div>
-          <div class="invalid-feedback">Please provide a password (min 6 characters).</div>
+          <div class="password-field"><input id="password" type="password" class="form-control" placeholder="Create a password" required minlength="12"><button class="password-toggle" type="button" data-password-toggle="password" aria-label="顯示密碼" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div>
+          <div class="invalid-feedback">Please provide a password (min 12 characters).</div>
         </div>
 
         <div class="mb-3">
           <label for="confirmPassword" class="form-label">Confirm password</label>
-          <div class="password-field"><input id="confirmPassword" type="password" class="form-control" placeholder="Repeat password" required
-            oninput="this.setCustomValidity(document.getElementById('password').value !== this.value ? 'Passwords do not match.' : '')">
+          <div class="password-field"><input id="confirmPassword" type="password" class="form-control" placeholder="Repeat password" required>
             <button class="password-toggle" type="button" data-password-toggle="confirmPassword" aria-label="顯示密碼" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div>
           <div class="invalid-feedback">Passwords must match.</div>
         </div>

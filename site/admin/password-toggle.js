@@ -10,4 +10,14 @@
       button.setAttribute('title', label);
     });
   });
+
+  const password = document.getElementById('password');
+  const confirmPassword = document.getElementById('confirmPassword');
+  if (password && confirmPassword) {
+    const validateConfirmation = () => {
+      confirmPassword.setCustomValidity(password.value !== confirmPassword.value ? 'Passwords do not match.' : '');
+    };
+    password.addEventListener('input', validateConfirmation);
+    confirmPassword.addEventListener('input', validateConfirmation);
+  }
 })();

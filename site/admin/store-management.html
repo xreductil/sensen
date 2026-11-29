@@ -127,7 +127,7 @@
   </main>
 
   <dialog id="order-dialog">
-    <div class="dialog-head"><h2 class="h5 mb-0">訂單明細與物流</h2><button class="close-dialog" type="button" onclick="this.closest('dialog').close()" aria-label="關閉">×</button></div>
+    <div class="dialog-head"><h2 class="h5 mb-0">訂單明細與物流</h2><button class="close-dialog" type="button" data-dialog-close aria-label="關閉">×</button></div>
     <div class="dialog-body">
       <div id="order-detail-content"></div><hr>
       <form id="order-form">
@@ -144,7 +144,7 @@
   </dialog>
 
   <dialog id="customer-dialog">
-    <div class="dialog-head"><h2 class="h5 mb-0">客戶消費紀錄</h2><button class="close-dialog" type="button" onclick="this.closest('dialog').close()" aria-label="關閉">×</button></div>
+    <div class="dialog-head"><h2 class="h5 mb-0">客戶消費紀錄</h2><button class="close-dialog" type="button" data-dialog-close aria-label="關閉">×</button></div>
     <div class="dialog-body" id="customer-detail"></div>
   </dialog>
 

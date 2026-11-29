@@ -149,10 +149,18 @@ const DEFAULT_COUPONS = [
   { code: 'FAMILY5', label: '$5 family order discount', type: 'fixed', value: 5, min: 40, enabled: true }
 ];
 
-if (!fs.existsSync(DB_PATH)) writeDb({ users: [], sessions: {}, lineStates: {}, lineTickets: {}, guestCarts: {}, userCarts: {}, orders: [], productOverrides: {}, productAdditions: [], deletedProducts: [], reservations: [], messages: [], subscribers: [], searches: [], coupons: DEFAULT_COUPONS, news: [] });
+if (!fs.existsSync(DB_PATH)) writeDb({ users: [], sessions: {}, sessionStorageVersion: 2, lineStates: {}, lineTickets: {}, guestCarts: {}, userCarts: {}, orders: [], productOverrides: {}, productAdditions: [], deletedProducts: [], reservations: [], messages: [], subscribers: [], searches: [], coupons: DEFAULT_COUPONS, news: [] });
 
 function readDb() {
   const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+  if (db.sessionStorageVersion !== 2) {
+    // Invalidate legacy bearer-token keys once when upgrading this deprecated
+    // local backend. New sessions are stored as SHA-256 digests only.
+    db.sessions = {};
+    db.lineTickets = {};
+    db.sessionStorageVersion = 2;
+    writeDb(db);
+  }
   db.users ||= [];
   db.sessions ||= {};
   db.lineStates ||= {};
@@ -189,6 +197,14 @@ function readDb() {
 
 function writeDb(db) {
   fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+}
+
+function hashSessionToken(sessionToken) {
+  return crypto.createHash('sha256').update(String(sessionToken)).digest('hex');
+}
+
+function saveSession(db, sessionToken, userId) {
+  db.sessions[hashSessionToken(sessionToken)] = { userId, createdAt: new Date().toISOString() };
 }
 
 function corsHeaders(req) {
@@ -408,8 +424,11 @@ function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
 }
 
 function verifyPassword(password, user) {
+  if (!user?.passwordHash || !/^[a-f0-9]{128}$/i.test(String(user.passwordHash))) return false;
   const check = hashPassword(password, user.salt);
-  return crypto.timingSafeEqual(Buffer.from(check.hash, 'hex'), Buffer.from(user.passwordHash, 'hex'));
+  const expected = Buffer.from(user.passwordHash, 'hex');
+  const actual = Buffer.from(check.hash, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
 function getAuth(req, db) {
@@ -419,10 +438,11 @@ function getAuth(req, db) {
     const header = req.headers.authorization || '';
     sessionToken = header.startsWith('Bearer ') ? header.slice(7) : '';
   }
-  const session = sessionToken && db.sessions[sessionToken];
+  const sessionKey = sessionToken && hashSessionToken(sessionToken);
+  const session = sessionKey && db.sessions[sessionKey];
   if (!session) return null;
   const user = db.users.find(u => u.id === session.userId);
-  return user ? { user, sessionToken } : null;
+  return user ? { user, sessionToken, sessionKey } : null;
 }
 
 function getGuestId(req, res) {
@@ -1253,13 +1273,13 @@ async function handleApi(req, res) {
       const password = String(body.password || '');
       const name = String(body.name || email.split('@')[0] || 'Customer').trim();
       const phone = String(body.phone || '').trim();
-      if (!email || !password) return send(res, 400, { error: 'Email and password are required.' });
+      if (!email || password.length < 12 || password.length > 128) return send(res, 400, { error: 'Email and password (12-128 characters) are required.' });
       if (db.users.some(u => u.email === email)) return send(res, 409, { error: 'Email already registered.' });
       const pw = hashPassword(password);
       const user = { id: token(), name, email, phone, salt: pw.salt, passwordHash: pw.hash, address: null, role: 'customer', isAdmin: false, createdAt: new Date().toISOString() };
       db.users.push(user);
       const sessionToken = token();
-      db.sessions[sessionToken] = { userId: user.id, createdAt: new Date().toISOString() };
+      saveSession(db, sessionToken, user.id);
       mergeGuestCart(db, user.id, guestId);
       writeDb(db);
       return send(res, 201, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken) });
@@ -1271,7 +1291,7 @@ async function handleApi(req, res) {
       const user = db.users.find(u => u.email === login || u.name.toLowerCase() === login);
       if (!user || !verifyPassword(password, user)) return send(res, 401, { error: 'Invalid login or password.' });
       const sessionToken = token();
-      db.sessions[sessionToken] = { userId: user.id, createdAt: new Date().toISOString() };
+      saveSession(db, sessionToken, user.id);
       mergeGuestCart(db, user.id, guestId);
       writeDb(db);
       return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken) });
@@ -1283,14 +1303,16 @@ async function handleApi(req, res) {
       if (!entry || entry.expiresAt < Date.now()) return send(res, 401, { error: 'LINE login ticket is invalid or expired.' });
       delete db.lineTickets[ticket];
       const user = db.users.find(item => item.id === entry.userId);
-      if (!user || !db.sessions[entry.sessionToken]) return send(res, 401, { error: 'LINE session is no longer available.' });
+      if (!user) return send(res, 401, { error: 'LINE session is no longer available.' });
+      const sessionToken = token();
+      saveSession(db, sessionToken, user.id);
       mergeGuestCart(db, user.id, guestId);
       writeDb(db);
-      return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(entry.sessionToken) });
+      return send(res, 200, { user: publicUser(user), cart: cartSummary(db.userCarts[user.id] || [], products) }, { 'Set-Cookie': sessionCookie(sessionToken) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/logout') {
-      if (auth) delete db.sessions[auth.sessionToken];
+      if (auth) delete db.sessions[auth.sessionKey];
       writeDb(db);
       return send(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
     }
@@ -1309,13 +1331,23 @@ async function handleApi(req, res) {
       auth.user.name = String(body.name || auth.user.name).trim();
       auth.user.email = email;
       auth.user.phone = String(body.phone || '').trim();
-      if (body.password) {
-        const pw = hashPassword(String(body.password));
+      let rotatedSessionToken = '';
+      if (Object.prototype.hasOwnProperty.call(body, 'password')) {
+        const currentPassword = String(body.currentPassword || '');
+        const nextPassword = String(body.password || '');
+        if (nextPassword.length < 12 || nextPassword.length > 128) return send(res, 400, { error: 'New password must be between 12 and 128 characters.' });
+        if (!currentPassword || !verifyPassword(currentPassword, auth.user)) return send(res, 403, { error: 'Current password is incorrect.' });
+        const pw = hashPassword(nextPassword);
         auth.user.salt = pw.salt;
         auth.user.passwordHash = pw.hash;
+        for (const [sessionKey, session] of Object.entries(db.sessions)) {
+          if (session.userId === auth.user.id) delete db.sessions[sessionKey];
+        }
+        rotatedSessionToken = token();
+        saveSession(db, rotatedSessionToken, auth.user.id);
       }
       writeDb(db);
-      return send(res, 200, { user: publicUser(auth.user) });
+      return send(res, 200, { user: publicUser(auth.user) }, rotatedSessionToken ? { 'Set-Cookie': sessionCookie(rotatedSessionToken) } : {});
     }
 
     if (req.method === 'GET' && url.pathname === '/api/cart') {
@@ -1701,10 +1733,8 @@ async function handleLineCallback(req, res) {
       user.linePictureUrl = lineProfile.avatar || user.linePictureUrl || '';
     }
 
-    const sessionToken = token();
-    db.sessions[sessionToken] = { userId: user.id, createdAt: new Date().toISOString() };
     const ticket = token();
-    db.lineTickets[ticket] = { sessionToken, userId: user.id, expiresAt: Date.now() + 5 * 60 * 1000 };
+    db.lineTickets[ticket] = { userId: user.id, expiresAt: Date.now() + 5 * 60 * 1000 };
     writeDb(db);
     return redirect(res, '/?line_ticket=' + encodeURIComponent(ticket));
   } catch (error) {

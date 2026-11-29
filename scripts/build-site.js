@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 
 const ROOT = path.join(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "site");
@@ -2792,7 +2793,7 @@ function customerPageContent(route = "login") {
   const loginHidden = isDashboard ? " hidden" : "";
   const appHidden = isDashboard ? "" : " hidden";
   const authContent = isRegister
-    ? `<section class="account-login-card"><h1><span></span>註冊會員</h1><form class="account-form" data-account-register><label><span>姓名 <b>*</b></span><input name="name" required autocomplete="name" placeholder="請輸入姓名"></label><label><span>電子信箱 <b>*</b></span><input name="email" type="email" required autocomplete="email" placeholder="請輸入電子信箱"></label><label><span>電話</span><input name="phone" type="tel" autocomplete="tel" placeholder="請輸入電話"></label><label><span>密碼 <b>*</b></span><div class="password-field"><input name="password" type="password" minlength="6" required autocomplete="new-password" placeholder="請輸入密碼"><button class="password-toggle" type="button" data-password-toggle aria-label="顯示密碼" aria-pressed="false" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div></label><label class="account-consent"><input name="termsAccepted" type="checkbox" value="true" required><span>我同意網站<a href="/%e9%9a%b1%e7%A7%81%e6%ac%8a%e6%a2%9d%e6%ac%be/">隱私權政策</a></span></label><div class="account-auth-actions"><button class="save-btn" type="submit">註冊</button></div><p class="account-auth-switch">已經有會員帳號？ <a data-login-link href="/customer/admin/">登入</a></p></form></section>`
+    ? `<section class="account-login-card"><h1><span></span>註冊會員</h1><form class="account-form" data-account-register><label><span>姓名 <b>*</b></span><input name="name" required autocomplete="name" placeholder="請輸入姓名"></label><label><span>電子信箱 <b>*</b></span><input name="email" type="email" required autocomplete="email" placeholder="請輸入電子信箱"></label><label><span>電話</span><input name="phone" type="tel" autocomplete="tel" placeholder="請輸入電話"></label><label><span>密碼 <b>*</b></span><div class="password-field"><input name="password" type="password" minlength="12" required autocomplete="new-password" placeholder="請輸入密碼"><button class="password-toggle" type="button" data-password-toggle aria-label="顯示密碼" aria-pressed="false" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div></label><label class="account-consent"><input name="termsAccepted" type="checkbox" value="true" required><span>我同意網站<a href="/%e9%9a%b1%e7%A7%81%e6%ac%8a%e6%a2%9d%e6%ac%be/">隱私權政策</a></span></label><div class="account-auth-actions"><button class="save-btn" type="submit">註冊</button></div><p class="account-auth-switch">已經有會員帳號？ <a data-login-link href="/customer/admin/">登入</a></p></form></section>`
     : `<section class="account-login-card"><h1><span></span>會員登入</h1><form class="account-form" data-account-login><label><span>帳號或電子信箱 <b>*</b></span><input name="login" type="text" required autocomplete="username" placeholder="請輸入帳號或電子信箱"></label><label><span>密碼 <b>*</b></span><div class="password-field"><input name="password" type="password" required autocomplete="current-password" placeholder="請輸入密碼"><button class="password-toggle" type="button" data-password-toggle aria-label="顯示密碼" aria-pressed="false" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div></label><div class="account-auth-actions"><button class="save-btn" type="submit">登入</button><div class="account-auth-divider"><span>或</span></div><a class="line-login-button" data-line-login href="/api/auth/line/start"><span aria-hidden="true">LINE</span>使用 LINE 快速登入</a></div><p class="account-auth-switch">還沒有會員帳號？ <a data-register-link href="/customer/admin/register/">註冊</a></p></form></section>`;
   return `<section class="account-shell" data-store-account data-account-route="${route}">
     <div class="account-layout">
@@ -4511,6 +4512,34 @@ function syncFooterLinks() {
   }
 }
 
+function externalizeInlineScripts() {
+  if (!fs.existsSync(OUT_DIR)) return;
+  const inlineDir = path.join(OUT_DIR, "assets", "inline");
+  fs.rmSync(inlineDir, { recursive: true, force: true });
+  fs.mkdirSync(inlineDir, { recursive: true });
+  const walk = directory => fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const filePath = path.join(directory, entry.name);
+    return entry.isDirectory() ? walk(filePath) : [filePath];
+  });
+  for (const filePath of walk(OUT_DIR)) {
+    if (path.extname(filePath).toLowerCase() !== ".html") continue;
+    const html = fs.readFileSync(filePath, "utf8");
+    const updated = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (full, attributes, body) => {
+      if (/\bsrc\s*=/i.test(attributes)) return full;
+      const typeMatch = attributes.match(/\btype\s*=\s*["']([^"']+)["']/i);
+      const type = String(typeMatch?.[1] || "").toLowerCase();
+      if (type === "application/ld+json" || type === "application/json") return full;
+      if (type && !["text/javascript", "application/javascript", "module"].includes(type)) return full;
+      const source = body.trim();
+      if (!source) return full;
+      const digest = crypto.createHash("sha256").update(source).digest("hex").slice(0, 20);
+      fs.writeFileSync(path.join(inlineDir, `${digest}.js`), `${source}\n`);
+      return `<script src="/assets/inline/${digest}.js"></script>`;
+    });
+    if (updated !== html) fs.writeFileSync(filePath, updated);
+  }
+}
+
 function main() {
   // The crawler/API exports are intentionally not part of the deployable repo.
   // Keep the committed static snapshot when those optional source files are absent;
@@ -4557,6 +4586,7 @@ function main() {
     writeSitemapXml();
     copyCustom404Page();
     writeRobotsTxt();
+    externalizeInlineScripts();
     process.stdout.write("No crawler/export sources found; preserving the committed static site snapshot.\n");
     return;
   }
@@ -4724,6 +4754,7 @@ function main() {
   rewriteHomeNewsLink();
   writeSitemapXml();
   writeRobotsTxt();
+  externalizeInlineScripts();
   console.log(`Built ${pages.length} pages in ${path.relative(ROOT, OUT_DIR)}`);
 }
 

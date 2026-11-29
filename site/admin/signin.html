@@ -12,11 +12,7 @@
 
 
 
-  <script>
-    if (window.location.pathname.endsWith('/admin/signin')) {
-      window.history.replaceState(null, '', `${window.location.pathname}.html${window.location.search}${window.location.hash}`);
-    }
-  </script>
+  <script src="/assets/inline/06b8677b7a7e18c0d981.js"></script>
   <link rel="stylesheet" href="./assets/css/main-CM9hUMvt.css">
   <link rel="stylesheet" href="./password-toggle.css">
   <link rel="stylesheet" href="./admin-mfa.css">
@@ -49,8 +45,8 @@
             <span>Password</span>
             <a href="#" class="small link-primary">Forgot Password?</a>
           </label>
-          <div class="password-field"><input id="password" type="password" class="form-control" placeholder="Password" required minlength="6"><button class="password-toggle" type="button" data-password-toggle="password" aria-label="顯示密碼" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div>
-          <div class="invalid-feedback">Please provide a password (min 6 characters).</div>
+          <div class="password-field"><input id="password" type="password" class="form-control" placeholder="Password" required minlength="12"><button class="password-toggle" type="button" data-password-toggle="password" aria-label="顯示密碼" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div>
+          <div class="invalid-feedback">Please provide a password (min 12 characters).</div>
         </div>
 
         <section class="admin-mfa-panel" data-admin-mfa-panel hidden>

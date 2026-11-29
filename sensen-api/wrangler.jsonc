@@ -22,7 +22,10 @@
     "LINE_PAY_SITE_ORIGIN": "https://sensen-three.vercel.app",
     "LINE_LOGIN_SITE_ORIGIN": "https://sensen-three.vercel.app",
     "LINE_LOGIN_CALLBACK_URL": "https://sensen-three.vercel.app/api/auth/line/callback",
-    "LINE_LOGIN_SCOPE": "profile openid"
+    "LINE_LOGIN_SCOPE": "profile openid",
+    "RETENTION_SEARCH_DAYS": "90",
+    "RETENTION_ENGAGEMENT_DAYS": "730",
+    "RETENTION_LEGACY_DAYS": "730"
   },
   "d1_databases": [
     {

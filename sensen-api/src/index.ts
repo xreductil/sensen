@@ -15,6 +15,16 @@ const LINE_STATE_COOKIE = "sensen_line_state";
 const MAX_ADMIN_PAGE_SIZE = 100;
 const MAX_IMAGE_UPLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGE_FILES = 10;
+const DEFAULT_RETENTION_DAYS = {
+  search: 90,
+  engagement: 730,
+  legacy: 730,
+};
+
+const configuredRetentionDays = (env: Env, key: string, fallback: number) => {
+  const value = Number.parseInt(String((env as unknown as Record<string, unknown>)[key] || ""), 10);
+  return Number.isFinite(value) ? Math.max(30, Math.min(3650, value)) : fallback;
+};
 
 const emailInternalToken = (env: Env) => String((env as unknown as Record<string, unknown>).EMAIL_INTERNAL_TOKEN || "").trim();
 const emailRequestHeaders = (env: Env) => ({
@@ -511,13 +521,21 @@ const clearRateLimit = async (env: Env, bucket: string, identity: string) => {
 
 const cleanupScheduledData = async (env: Env) => {
   const now = Math.floor(Date.now() / 1000);
+  const searchRetentionDays = configuredRetentionDays(env, "RETENTION_SEARCH_DAYS", DEFAULT_RETENTION_DAYS.search);
+  const engagementRetentionDays = configuredRetentionDays(env, "RETENTION_ENGAGEMENT_DAYS", DEFAULT_RETENTION_DAYS.engagement);
+  const legacyRetentionDays = configuredRetentionDays(env, "RETENTION_LEGACY_DAYS", DEFAULT_RETENTION_DAYS.legacy);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(now),
     env.DB.prepare("DELETE FROM cart_items WHERE updated_at < datetime('now', '-90 days')"),
     env.DB.prepare("DELETE FROM line_login_states WHERE created_at < datetime('now', '-10 minutes')"),
     env.DB.prepare("DELETE FROM admin_mfa_attempts WHERE window_started_at < datetime('now', '-1 day')"),
-    env.DB.prepare("DELETE FROM engagement_records WHERE record_type = 'search' AND created_at < datetime('now', '-90 days')"),
-    env.DB.prepare("DELETE FROM engagement_records WHERE record_type IN ('message', 'reservation', 'subscriber') AND created_at < datetime('now', '-730 days')"),
+    env.DB.prepare("DELETE FROM engagement_records WHERE record_type = 'search' AND created_at < datetime('now', ?1)").bind(`-${searchRetentionDays} days`),
+    env.DB.prepare("DELETE FROM engagement_records WHERE record_type IN ('message', 'reservation', 'subscriber') AND created_at < datetime('now', ?1)").bind(`-${engagementRetentionDays} days`),
+    // Legacy import payloads are no longer needed by the runtime after users,
+    // products and news have been migrated. Keep a configurable safety window;
+    // operational orders, member accounts, addresses and point ledgers are
+    // intentionally retained for business and legal review.
+    env.DB.prepare("DELETE FROM legacy_records WHERE created_at < datetime('now', ?1)").bind(`-${legacyRetentionDays} days`),
     env.DB.prepare("DELETE FROM public_rate_limits WHERE updated_at < ?1").bind(now - RATE_LIMIT_RETENTION_SECONDS),
   ]);
 };
@@ -775,7 +793,7 @@ const createPasswordHash = async (password: string) => {
 const verifyPassword = async (password: string, user: UserRow) => {
   if (!user.password_salt || !user.password_hash) return false;
   try {
-    return (await derivePasswordHash(password, user.password_salt)) === user.password_hash;
+    return secureStringEqual(await derivePasswordHash(password, user.password_salt), user.password_hash);
   } catch {
     return false;
   }
@@ -1808,22 +1826,53 @@ export default {
 
       if (url.pathname === "/api/products" && request.method === "GET") {
         const category = String(url.searchParams.get("category") || "").trim();
+        const pagination = readPagination(url, 100);
+        const totalStatement = category
+          ? "SELECT COUNT(*) AS count FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.is_active = 1 AND (c.name = ?1 OR c.slug = ?1)"
+          : "SELECT COUNT(*) AS count FROM products p WHERE p.is_active = 1";
+        const total = category
+          ? await env.DB.prepare(totalStatement).bind(category).first<{ count: number }>()
+          : await env.DB.prepare(totalStatement).first<{ count: number }>();
         const statement = `${productSelect}
           LEFT JOIN categories c ON c.id = p.category_id
           WHERE p.is_active = 1${category ? " AND (c.name = ?1 OR c.slug = ?1)" : ""}
-          ORDER BY p.id DESC`;
+          ORDER BY p.id DESC LIMIT ?${category ? "2" : "1"} OFFSET ?${category ? "3" : "2"}`;
         const result = category
-          ? await env.DB.prepare(statement).bind(category).all<ProductRow>()
-          : await env.DB.prepare(statement).all<ProductRow>();
-        return noStoreJson(request, { products: result.results.map(productFromRow) });
+          ? await env.DB.prepare(statement).bind(category, pagination.pageSize, pagination.offset).all<ProductRow>()
+          : await env.DB.prepare(statement).bind(pagination.pageSize, pagination.offset).all<ProductRow>();
+        const totalCount = Number(total?.count || 0);
+        return noStoreJson(request, {
+          products: result.results.map(productFromRow),
+          pagination: {
+            page: pagination.page,
+            pageSize: pagination.pageSize,
+            total: totalCount,
+            totalPages: Math.ceil(totalCount / pagination.pageSize),
+          },
+        });
       }
 
       if (url.pathname === "/api/news" && request.method === "GET") {
         const id = url.searchParams.get("id");
-        const result = id
-          ? await env.DB.prepare(`SELECT * FROM news WHERE is_published = 1 AND (id = ?1 OR slug = ?1) LIMIT 1`).bind(id).all<Record<string, unknown>>()
-          : await env.DB.prepare(`SELECT * FROM news WHERE is_published = 1 AND (publish_at IS NULL OR datetime(replace(publish_at, 'T', ' ')) <= CURRENT_TIMESTAMP) ORDER BY COALESCE(publish_at, created_at) DESC`).all<Record<string, unknown>>();
-        return json(request, { news: result.results.map(newsFromRow) });
+        if (id) {
+          const result = await env.DB.prepare(`SELECT * FROM news WHERE is_published = 1 AND (id = ?1 OR slug = ?1) LIMIT 1`).bind(id).all<Record<string, unknown>>();
+          return json(request, { news: result.results.map(newsFromRow) });
+        }
+        const pagination = readPagination(url, 100);
+        const publishedWhere = "WHERE is_published = 1 AND (publish_at IS NULL OR datetime(replace(publish_at, 'T', ' ')) <= CURRENT_TIMESTAMP)";
+        const total = await env.DB.prepare(`SELECT COUNT(*) AS count FROM news ${publishedWhere}`).first<{ count: number }>();
+        const result = await env.DB.prepare(`SELECT * FROM news ${publishedWhere} ORDER BY COALESCE(publish_at, created_at) DESC LIMIT ?1 OFFSET ?2`)
+          .bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
+        const totalCount = Number(total?.count || 0);
+        return json(request, {
+          news: result.results.map(newsFromRow),
+          pagination: {
+            page: pagination.page,
+            pageSize: pagination.pageSize,
+            total: totalCount,
+            totalPages: Math.ceil(totalCount / pagination.pageSize),
+          },
+        });
       }
 
       if (url.pathname === "/api/contact" && request.method === "POST") {

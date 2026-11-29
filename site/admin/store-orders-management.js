@@ -15,6 +15,7 @@
   const orderDialog = $('#order-dialog');
   const customerDialog = $('#customer-dialog');
   const message = text => { $('#global-message').textContent = text || ''; };
+  $$('[data-dialog-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog')?.close()));
 
   function renderOrders() {
     const query = $('#order-search').value.trim().toLowerCase();
