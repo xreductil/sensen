@@ -1,0 +1,104 @@
+#inventory-product-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(90vh, 900px);
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 25px 80px rgba(18, 29, 45, .25);
+  overflow: hidden;
+}
+
+#inventory-product-dialog::backdrop {
+  background: rgba(18, 29, 45, .55);
+}
+
+#inventory-product-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#inventory-product-dialog > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex: none;
+  padding: 20px 24px;
+  border-bottom: 1px solid #edf0f3;
+}
+
+#inventory-dialog-title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+#inventory-product-dialog > div:first-child > [data-dialog-close] {
+  border: 0;
+  background: transparent;
+  font-size: 1.6rem;
+}
+
+#inventory-product-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#inventory-product-form > div:first-child {
+  min-height: 0;
+  padding: 22px 24px;
+  overflow-y: auto;
+}
+
+#inventory-product-form > div:last-child {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid #edf0f3;
+}
+
+#inventory-product-form label.form-label {
+  display: block;
+}
+
+#inventory-product-form [data-inventory-image-preview] img {
+  width: 120px;
+  height: 96px;
+  object-fit: contain;
+}
+
+#inventory-product-form [data-inventory-image-preview] figcaption {
+  max-width: 120px;
+}
+
+#inventory-product-form .inventory-thumbnail-preview {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  max-width: 220px;
+  aspect-ratio: 1;
+  margin: auto;
+  padding: clamp(16px, 2vw, 28px);
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  background: #f7f7f7;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+#inventory-product-form .inventory-thumbnail-preview[data-thumbnail-preview="mobile"] {
+  max-width: 180px;
+}
+
+#inventory-product-form .inventory-thumbnail-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center bottom;
+  transition: transform .15s ease;
+}
