@@ -21,13 +21,24 @@
     const parts = href.split('/').filter(Boolean);
     return parts[parts.length - 1] || '';
   };
+  const fetchAllProducts = async () => {
+    const products = [];
+    let page = 1;
+    let totalPages = 1;
+    do {
+      const response = await fetch(`/api/products?page=${page}&pageSize=100`, { cache: 'no-store', credentials: 'include', headers: { Accept: 'application/json' } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || '商品資料暫時無法載入。');
+      products.push(...(Array.isArray(data.products) ? data.products : []));
+      totalPages = Math.max(1, Number(data.pagination?.totalPages || 1));
+      page += 1;
+    } while (page <= totalPages);
+    return products;
+  };
   const syncLegacyPrices = async () => {
     if (!legacyCards.length) return;
     try {
-      const response = await fetch('/api/products', { cache: 'no-store', credentials: 'include', headers: { Accept: 'application/json' } });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || '商品價格暫時無法載入。');
-      const products = new Map((Array.isArray(data.products) ? data.products : []).map(product => [product.id, product]));
+      const products = new Map((await fetchAllProducts()).map(product => [product.id, product]));
       legacyCards.forEach(card => {
         const id = legacyProductId(card);
         const product = products.get(id);
@@ -36,6 +47,7 @@
         const value = id.startsWith('top-house-') ? (product.originalPrice || productDefaultPrice(product)) : productDefaultPrice(product);
         const price = card.querySelector('.cake-product-price');
         if (price) price.textContent = formatPrice(value);
+        card.classList.toggle('is-sold-out', Number(product.quantity || 0) <= 0);
       });
     } catch (error) {
       console.warn(error);
@@ -227,6 +239,8 @@
     const title = escapeHtml(name).replace(/[（(]季節限定[）)]/, '<br>（季節限定）');
     const amount = productDefaultPrice(product);
     const price = amount > 0 ? `NT$${amount.toLocaleString('zh-TW')}` : '價格洽詢';
+    const stock = Math.max(0, Number(product.quantity || 0));
+    const isSoldOut = !available(product);
     const thumbnail = thumbnailSettings(product);
     const legacyOffset = thumbnailLegacyOffset(product, thumbnail);
     const thumbnailStyle = `--product-thumbnail-x:${thumbnail.desktop.offsetX}px;--product-thumbnail-y:${thumbnail.desktop.offsetY}px;--product-thumbnail-scale:${thumbnail.desktop.scale / 100};--product-thumbnail-x-mobile:${thumbnail.mobile.offsetX}px;--product-thumbnail-y-mobile:${thumbnail.mobile.offsetY}px;--product-thumbnail-scale-mobile:${thumbnail.mobile.scale / 100};--product-thumbnail-legacy-y:${legacyOffset.desktop}px;--product-thumbnail-legacy-y-mobile:${legacyOffset.mobile}px;`;
@@ -234,12 +248,12 @@
       ? ' product-thumbnail-adjustable'
       : '';
     const body = `<span class="cake-product-image"><img src="${escapeHtml(imagePath(product))}" alt="${escapeHtml(name)}" loading="lazy"></span>`;
-    const meta = `<span class="cake-product-title">${title}</span><span class="cake-product-price">${escapeHtml(price)}</span>`;
+    const meta = `<span class="cake-product-title">${title}</span><span class="cake-product-price">${escapeHtml(price)}</span><span class="cake-product-stock${isSoldOut ? ' is-sold-out' : ''}">${isSoldOut ? '已售罄' : `庫存 ${stock} 件`}</span>`;
     const thumbnailClass = referenceThumbnailProductIds.has(product.id)
       ? ' product-thumbnail-reference'
       : liftedThumbnailProductIds.has(product.id) ? ' product-thumbnail-lifted' : '';
     const desktopStaticClass = product.id === 'new-birthday-cake-image-03' ? ' product-thumbnail-static-desktop' : '';
-    return `<article class="${articleClass}${thumbnailClass}${desktopStaticClass}${adjustableClass} product-thumbnail-managed${badge ? ' product-intro-featured-card' : ''}" style="${thumbnailStyle}">${badge ? `<span class="product-intro-featured-badge">${escapeHtml(badge)}</span>` : ''}<div>${productLink(product, 'cake-product-card-link', body)}</div><div class="cake-product-meta">${productLink(product, 'cake-product-title-link', meta)}</div></article>`;
+    return `<article class="${articleClass}${thumbnailClass}${desktopStaticClass}${adjustableClass} product-thumbnail-managed${badge ? ' product-intro-featured-card' : ''}${isSoldOut ? ' is-sold-out' : ''}" style="${thumbnailStyle}">${badge ? `<span class="product-intro-featured-badge">${escapeHtml(badge)}</span>` : ''}${isSoldOut ? '<span class="product-stock-badge">已售罄</span>' : ''}<div>${productLink(product, 'cake-product-card-link', body)}</div><div class="cake-product-meta">${productLink(product, 'cake-product-title-link', meta)}</div></article>`;
   };
 
   const productIntroCard = (product, badge = '') => storefrontProductCard(product, { articleClass: 'product-intro-card cake-product-card', badge });
@@ -355,10 +369,7 @@
   let lastProductSignature = '';
   const load = async (force = false) => {
     try {
-      const response = await fetch('/api/products', { cache: 'no-store', credentials: 'include', headers: { Accept: 'application/json' } });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || '商品資料暫時無法載入。');
-      const products = orderProducts((Array.isArray(data.products) ? data.products : []).filter(product => product.published !== false));
+      const products = orderProducts((await fetchAllProducts()).filter(product => product.published !== false));
       const productSignature = JSON.stringify([sortMode, ...products.map(product => [product.id, product.title, product.cat, product.img, product.priceValue, productDefaultPrice(product), product.quantity, product.newArrival, product.salesCount, product.thumbnail, product.variants?.defaultSize, product.variants?.defaultPriceType])]);
       if (!force && productSignature === lastProductSignature) return;
       lastProductSignature = productSignature;

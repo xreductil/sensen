@@ -420,7 +420,8 @@
     const hasSalePrice = () => isTopHouseDetail && productOriginalPrice(product) > selectedPrice() && selectedPrice() > 0;
     let showSale = !isTopHouseDetail;
     const hasRequiredFlavors = () => flavorCount <= 1 || selectedFlavors.length === flavorCount;
-    const inStock = () => product.published !== false && selectedPrice() > 0 && Number(product.quantity ?? 1) > 0 && hasRequiredFlavors();
+    const stock = Math.max(0, Number(product.quantity || 0));
+    const inStock = () => product.published !== false && selectedPrice() > 0 && stock > 0 && hasRequiredFlavors();
     // Long cakes are maintained as cake products for layout purposes, but they
     // are sold directly through the storefront cart like regular products.
     const hasDirectCart = !isCakeDetail || cakeCategories.has(String(product.cat || '').trim());
@@ -440,14 +441,14 @@
     const flavorMarkup = flavors.length
       ? `<fieldset class="product-detail-flavor-options"><legend>${flavorCount > 1 ? `口味選擇（任選${flavorCount}種）` : '口味選擇'}</legend><div class="product-detail-flavor-list" role="group" aria-label="選擇商品口味">${flavors.map(flavor => `<button class="product-detail-flavor-option${selectedFlavors.includes(flavor) ? ' is-selected' : ''}" type="button" data-product-flavor="${escapeHtml(flavor)}" aria-pressed="${selectedFlavors.includes(flavor) ? 'true' : 'false'}">${escapeHtml(flavor)}</button>`).join('')}</div></fieldset>`
       : '';
-    const purchaseLabel = inStock() ? '加入購物車' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應');
+    const purchaseLabel = inStock() ? '加入購物車' : (stock <= 0 ? '已售罄' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應'));
     const saleToggleMarkup = hasSalePrice()
-      ? '<button class="product-detail-sale-toggle" type="button" data-product-sale-toggle aria-pressed="false" aria-label="訂購滿30盒以上享有特價優惠">訂購滿30盒以上享有特價優惠</button>'
+      ? `<button class="product-detail-sale-toggle" type="button" data-product-sale-toggle aria-pressed="false" aria-label="訂購滿30盒以上享有特價優惠"${stock < 30 ? ' disabled' : ''}>${stock < 30 ? '目前庫存不足 30 盒' : '訂購滿30盒以上享有特價優惠'}</button>`
       : '';
     const purchaseMarkup = isCakeDetail && !hasDirectCart
       ? '<div class="cake-product-purchase"><button class="product-order-info-button cake-add-cart" type="button" data-product-order-info>訂購資訊</button></div>'
       : `<div class="cake-product-purchase"><div class="cake-quantity-control" aria-label="選擇數量"><button type="button" data-cake-quantity-change="-1"${inStock() ? '' : ' disabled'} aria-label="減少數量">−</button><output data-cake-quantity aria-live="polite">1</output><button type="button" data-cake-quantity-change="1"${inStock() ? '' : ' disabled'} aria-label="增加數量">＋</button></div><button class="cake-add-cart" type="button" data-product-detail-add-cart${inStock() ? '' : ' disabled'}>${purchaseLabel}</button></div><p class="product-detail-purchase-message" data-product-detail-message role="status"></p>`;
-    section.innerHTML = `${flavorMarkup}${sizeMarkup}<p class="product-detail-price" data-product-detail-price>${priceMarkup(product, selectedPrice(), showSale)}</p>${saleToggleMarkup}${purchaseMarkup}`;
+    section.innerHTML = `${flavorMarkup}${sizeMarkup}<p class="product-detail-price" data-product-detail-price>${priceMarkup(product, selectedPrice(), showSale)}</p><p class="product-detail-stock${stock <= 0 ? ' is-sold-out' : ''}" data-product-detail-stock>${stock <= 0 ? '目前已售罄' : `目前庫存：${stock} 件`}</p>${saleToggleMarkup}${purchaseMarkup}`;
     insertPurchase(section);
 
     const updateVariant = () => {
@@ -460,8 +461,9 @@
       const saleToggle = section.querySelector('[data-product-sale-toggle]');
       if (saleToggle) {
         saleToggle.hidden = !hasSalePrice();
+        saleToggle.disabled = stock < 30;
         saleToggle.setAttribute('aria-pressed', String(showSale));
-        saleToggle.textContent = '訂購滿30盒以上享有特價優惠';
+        saleToggle.textContent = stock < 30 ? '目前庫存不足 30 盒' : '訂購滿30盒以上享有特價優惠';
         saleToggle.setAttribute('aria-label', showSale ? '返回原價' : '訂購滿30盒以上享有特價優惠');
       }
       section.querySelectorAll('[data-product-size]').forEach(button => {
@@ -474,11 +476,14 @@
         button.classList.toggle('is-selected', isSelected);
         button.setAttribute('aria-pressed', String(isSelected));
       });
-      section.querySelectorAll('[data-cake-quantity-change]').forEach(button => { button.disabled = !available; });
+      section.querySelectorAll('[data-cake-quantity-change]').forEach(button => {
+        const delta = Number(button.dataset.cakeQuantityChange || 0);
+        button.disabled = !available || (delta > 0 && currentQuantity >= stock) || (delta < 0 && currentQuantity <= 1);
+      });
       const addButton = section.querySelector('[data-product-detail-add-cart]');
       if (addButton) {
         addButton.disabled = !available;
-        addButton.textContent = available ? '加入購物車' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應');
+        addButton.textContent = available ? '加入購物車' : (stock <= 0 ? '已售罄' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應'));
       }
       const selectedImages = selectedFlavors.flatMap(flavor => imageOptions[flavor] || []);
       if (selectedImages.length && (flavorCount > 1 || flavorHasBeenChanged)) {
@@ -507,7 +512,7 @@
 
     section.querySelector('[data-product-sale-toggle]')?.addEventListener('click', () => {
       const quantityOutput = section.querySelector('[data-cake-quantity]');
-      if (quantityOutput) quantityOutput.textContent = String(Math.max(30, Number(quantityOutput.textContent || 1)));
+      if (quantityOutput && stock >= 30) quantityOutput.textContent = String(Math.min(stock, Math.max(30, Number(quantityOutput.textContent || 1))));
       showSale = true;
       updateVariant();
     });
@@ -516,8 +521,8 @@
 
     section.querySelectorAll('[data-cake-quantity-change]').forEach(button => button.addEventListener('click', () => {
       const output = section.querySelector('[data-cake-quantity]');
-      output.textContent = String(Math.max(1, Math.min(99, Number(output.textContent || 1) + Number(button.dataset.cakeQuantityChange || 0))));
-      if (hasSalePrice()) updateVariant();
+      output.textContent = String(Math.max(1, Math.min(stock, 99, Number(output.textContent || 1) + Number(button.dataset.cakeQuantityChange || 0))));
+      updateVariant();
     }));
     const orderInfoButton = section.querySelector('[data-product-order-info]');
     if (orderInfoButton) {
@@ -541,7 +546,7 @@
         message.textContent = error.message;
         addButton.textContent = '加入購物車';
       } finally {
-        addButton.disabled = false;
+        updateVariant();
       }
     });
   };

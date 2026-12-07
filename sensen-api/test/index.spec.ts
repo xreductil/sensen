@@ -126,6 +126,7 @@ describe("sensen-api Worker", () => {
         payment_transaction_id TEXT, payment_request_id TEXT, payment_url TEXT, paid_at TEXT,
         payment_callback_expires_at TEXT, payment_callback_used_at TEXT,
         payment_request_claimed_at TEXT, payment_confirm_claimed_at TEXT, payment_callback_token_hash TEXT,
+        stock_reserved_at TEXT, stock_released_at TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS order_items (
@@ -253,6 +254,74 @@ describe("sensen-api Worker", () => {
     const cart = await response.json() as { items: Array<{ productId: string; qty: number }> };
     expect(cart.items).toHaveLength(1);
     expect(cart.items[0]).toMatchObject({ productId: "cart-add-test-product", qty: 1 });
+  });
+
+  it("enforces stock in the cart, reserves it at checkout, and restores it once on cancellation", async () => {
+    const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const slug = `inventory-${suffix}`;
+    const email = `inventory-${suffix}@example.com`;
+    await env.DB.prepare(`
+      INSERT INTO products (name, slug, description, price, stock, is_active, metadata_json)
+      VALUES ('庫存連動測試商品', ?1, '測試', 120, 2, 1, '{}')
+    `).bind(slug).run();
+
+    const guestCookie = `sensen_guest=inventory-guest-${suffix}`;
+    const overstock = await SELF.fetch("https://example.com/api/cart/add", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: guestCookie },
+      body: JSON.stringify({ productId: slug, qty: 3 }),
+    });
+    expect(overstock.status).toBe(409);
+
+    const added = await SELF.fetch("https://example.com/api/cart/add", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: guestCookie },
+      body: JSON.stringify({ productId: slug, qty: 2 }),
+    });
+    expect(added.status).toBe(200);
+
+    const member = await createSession(`庫存會員 ${suffix}`, email);
+    const checkout = await SELF.fetch("https://example.com/api/checkout", {
+      method: "POST",
+      headers: {
+        origin: "https://sensen-three.vercel.app",
+        "content-type": "application/json",
+        cookie: `${guestCookie}; ${member.cookie}`,
+      },
+      body: JSON.stringify({
+        shippingMethod: "pickup",
+        fulfillmentDate: "2027-01-15",
+        email,
+        shippingAddress: { fullName: `庫存會員 ${suffix}`, phone: "0912345678" },
+      }),
+    });
+    expect(checkout.status).toBe(201);
+    const checkoutBody = await checkout.json() as { order: { id: string } };
+    const reserved = await env.DB.prepare("SELECT stock FROM products WHERE slug = ?1").bind(slug).first<{ stock: number }>();
+    expect(Number(reserved?.stock)).toBe(0);
+
+    const otherGuest = `sensen_guest=inventory-other-${suffix}`;
+    const soldOut = await SELF.fetch("https://example.com/api/cart/add", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: otherGuest },
+      body: JSON.stringify({ productId: slug, qty: 1 }),
+    });
+    expect(soldOut.status).toBe(409);
+
+    const admin = await createSession(`庫存管理員 ${suffix}`, `inventory-admin-${suffix}@example.com`, "admin");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const cancelled = await SELF.fetch("https://example.com/api/admin/orders/status", {
+        method: "PATCH",
+        headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: admin.cookie },
+        body: JSON.stringify({ orderId: checkoutBody.order.id, status: "cancelled" }),
+      });
+      expect(cancelled.status).toBe(200);
+    }
+    const restored = await env.DB.prepare("SELECT stock FROM products WHERE slug = ?1").bind(slug).first<{ stock: number }>();
+    expect(Number(restored?.stock)).toBe(2);
+    const order = await env.DB.prepare("SELECT stock_reserved_at, stock_released_at FROM orders WHERE order_number = ?1").bind(checkoutBody.order.id).first<{ stock_reserved_at: string | null; stock_released_at: string | null }>();
+    expect(order?.stock_reserved_at).toBeTruthy();
+    expect(order?.stock_released_at).toBeTruthy();
   });
 
   it("rejects state-changing requests from untrusted origins", async () => {

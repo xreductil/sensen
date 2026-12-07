@@ -1875,6 +1875,7 @@ body.site-search-open { overflow: hidden; }
 }
 
 .cake-product-card {
+  position: relative;
   min-width: 0;
   padding: 16px 16px 20px;
   border: 1px solid #ece7e1;
@@ -1951,6 +1952,38 @@ body.site-search-open { overflow: hidden; }
   line-height: 1.35;
 }
 
+.cake-product-stock {
+  display: block;
+  margin-top: 5px;
+  color: #65736a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.cake-product-stock.is-sold-out,
+.product-detail-stock.is-sold-out {
+  color: #a33b32;
+}
+
+.cake-product-card.is-sold-out .cake-product-image img {
+  filter: grayscale(.55);
+  opacity: .62;
+}
+
+.product-stock-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  padding: 6px 9px;
+  border-radius: 999px;
+  color: #fff;
+  background: #733a34;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
 .cake-add-cart {
   margin-top: 0;
 }
@@ -1973,6 +2006,13 @@ body.site-search-open { overflow: hidden; }
   margin: 0 0 14px;
   color: #b66f2d;
   font-size: clamp(24px, 2vw, 32px);
+  font-weight: 700;
+}
+
+.product-detail-stock {
+  margin: -6px 0 14px;
+  color: #53655a;
+  font-size: 14px;
   font-weight: 700;
 }
 

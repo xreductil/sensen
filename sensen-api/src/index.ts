@@ -673,6 +673,19 @@ const cleanupScheduledData = async (env: Env) => {
   const searchRetentionDays = configuredRetentionDays(env, "RETENTION_SEARCH_DAYS", DEFAULT_RETENTION_DAYS.search);
   const engagementRetentionDays = configuredRetentionDays(env, "RETENTION_ENGAGEMENT_DAYS", DEFAULT_RETENTION_DAYS.engagement);
   const legacyRetentionDays = configuredRetentionDays(env, "RETENTION_LEGACY_DAYS", DEFAULT_RETENTION_DAYS.legacy);
+  const expiredReservations = await env.DB.prepare(`
+    SELECT id FROM orders
+    WHERE stock_reserved_at IS NOT NULL AND stock_released_at IS NULL
+      AND payment_status != 'paid'
+      AND status IN ('created', 'pending', 'pending_payment')
+      AND (
+        (payment_callback_expires_at IS NOT NULL AND payment_callback_expires_at <= CURRENT_TIMESTAMP)
+        OR (payment_callback_expires_at IS NULL AND created_at < datetime('now', '-1 hour'))
+      )
+    ORDER BY created_at ASC
+    LIMIT 100
+  `).all<{ id: number }>();
+  for (const order of expiredReservations.results) await releaseOrderStock(env, Number(order.id));
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(now),
     env.DB.prepare("DELETE FROM cart_items WHERE updated_at < datetime('now', '-90 days')"),
@@ -1660,6 +1673,7 @@ const cartSummary = async (env: Env, guestId: string) => {
     const pricing = productPriceForQuantity(product, qty, variant?.priceValue ?? product.priceValue);
     return {
       ...product,
+      dbProductId: Number(row.db_id),
       id: key ? `${product.id}::${key}` : product.id,
       productId: product.id,
       title: variantTitle(product.title, variant),
@@ -1680,6 +1694,46 @@ const cartSummary = async (env: Env, guestId: string) => {
     total: Number(subtotal.toFixed(2)),
     leadDays,
   };
+};
+
+type CartSummary = Awaited<ReturnType<typeof cartSummary>>;
+
+const cartStockIssue = (cart: CartSummary) => {
+  const requested = new Map<number, { title: string; quantity: number; stock: number }>();
+  for (const item of cart.items) {
+    const productId = Number(item.dbProductId || 0);
+    const current = requested.get(productId) || { title: item.title, quantity: 0, stock: Math.max(0, Number(item.quantity || 0)) };
+    current.quantity += Math.max(0, Number(item.qty || 0));
+    current.stock = Math.max(0, Number(item.quantity || 0));
+    requested.set(productId, current);
+  }
+  return [...requested.values()].find(item => item.quantity > item.stock);
+};
+
+const releaseOrderStock = async (env: Env, orderId: number) => {
+  const results = await env.DB.batch([
+    env.DB.prepare(`
+      UPDATE products
+      SET stock = stock + COALESCE((
+        SELECT SUM(oi.quantity) FROM order_items oi
+        WHERE oi.order_id = ?1 AND oi.product_id = products.id
+      ), 0), updated_at = CURRENT_TIMESTAMP
+      WHERE id IN (SELECT product_id FROM order_items WHERE order_id = ?1 AND product_id IS NOT NULL)
+        AND EXISTS (
+          SELECT 1 FROM orders
+          WHERE id = ?1 AND stock_reserved_at IS NOT NULL AND stock_released_at IS NULL
+        )
+    `).bind(orderId),
+    env.DB.prepare(`
+      UPDATE orders
+      SET stock_released_at = CURRENT_TIMESTAMP,
+          status = 'cancelled',
+          payment_status = CASE WHEN payment_status = 'paid' THEN payment_status ELSE 'cancelled' END,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?1 AND stock_reserved_at IS NOT NULL AND stock_released_at IS NULL
+    `).bind(orderId),
+  ]);
+  return Number(results[1]?.meta.changes || 0) > 0;
 };
 
 const couponDiscount = async (env: Env, code: unknown, subtotal: number) => {
@@ -2657,10 +2711,19 @@ export default {
           const trackingNumber = strictTextInput(body.trackingNumber, 100);
           const allowedStatuses = ["created", "pending", "pending_payment", "processing", "shipped", "ready_for_pickup", "completed", "picked_up", "cancelled"];
           if (!orderId || !status || trackingNumber === null || !allowedStatuses.includes(status)) return json(request, { error: "訂單狀態資料格式錯誤。" }, 400);
-          const existing = await env.DB.prepare("SELECT id, status FROM orders WHERE order_number = ?1 OR CAST(id AS TEXT) = ?1 LIMIT 1").bind(orderId).first<{ id: number; status: string }>();
+          const existing = await env.DB.prepare("SELECT id, status, stock_released_at FROM orders WHERE order_number = ?1 OR CAST(id AS TEXT) = ?1 LIMIT 1").bind(orderId).first<{ id: number; status: string; stock_released_at: string | null }>();
           if (!existing) return json(request, { error: "找不到訂單。" }, 404);
-          await env.DB.prepare(`UPDATE orders SET status = ?1, tracking_number = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3`)
-            .bind(status, trackingNumber, existing.id).run();
+          if (existing.stock_released_at && status !== "cancelled") {
+            return json(request, { error: "此訂單已取消並歸還庫存，不能重新開啟；請建立新訂單。" }, 409);
+          }
+          if (status === "cancelled") {
+            await releaseOrderStock(env, existing.id);
+            await env.DB.prepare("UPDATE orders SET status = 'cancelled', tracking_number = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2")
+              .bind(trackingNumber, existing.id).run();
+          } else {
+            await env.DB.prepare(`UPDATE orders SET status = ?1, tracking_number = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3`)
+              .bind(status, trackingNumber, existing.id).run();
+          }
           const row = await env.DB.prepare(`
             SELECT o.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone
             FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.id = ?1
@@ -2828,14 +2891,23 @@ export default {
         const guestId = getGuestId(request);
         const quantity = strictIntegerInput(body.qty, 1, 99, false);
         if (quantity === null) return json(request, { error: "商品數量格式無效。" }, 400);
-        await env.DB.prepare(`
+        const added = await env.DB.prepare(`
           INSERT INTO cart_items (guest_id, product_id, variant_key, selected_options_json, quantity)
-          VALUES (?1, ?2, ?3, ?4, ?5)
+          SELECT ?1, p.id, ?3, ?4, ?5
+          FROM products p
+          WHERE p.id = ?2 AND p.is_active = 1
+            AND p.stock >= ?5 + COALESCE((
+              SELECT SUM(ci.quantity) FROM cart_items ci
+              WHERE ci.guest_id = ?1 AND ci.product_id = p.id
+            ), 0)
           ON CONFLICT
           DO UPDATE SET quantity = quantity + excluded.quantity,
             selected_options_json = excluded.selected_options_json,
             updated_at = CURRENT_TIMESTAMP
         `).bind(guestId, product.db_id, selectedVariantKey, JSON.stringify(selectedOptions), quantity).run();
+        if (!added.meta.changes) {
+          return json(request, { error: `「${storeProduct.title}」庫存僅剩 ${storeProduct.quantity} 件，請調整數量。` }, 409, guestId);
+        }
         return json(request, await cartSummary(env, guestId), 200, guestId);
       }
 
@@ -2851,12 +2923,27 @@ export default {
         const guestId = getGuestId(request);
         const separator = lookup.indexOf("::");
         const selectedVariantKey = separator >= 0 ? lookup.slice(separator + 2) : "";
-        const quantity = strictIntegerInput(body.qty, 1, 99, request.method !== "DELETE");
+        const quantity = strictIntegerInput(body.qty, 0, 99, request.method !== "DELETE");
         if (quantity === null) return json(request, { error: "商品數量格式無效。" }, 400);
-        if (request.method === "DELETE" || quantity === undefined) {
+        if (request.method === "DELETE" || quantity === undefined || quantity === 0) {
           await env.DB.prepare("DELETE FROM cart_items WHERE guest_id = ?1 AND product_id = ?2 AND variant_key = ?3").bind(guestId, product.db_id, selectedVariantKey).run();
         } else {
-          await env.DB.prepare("UPDATE cart_items SET quantity = ?1, updated_at = CURRENT_TIMESTAMP WHERE guest_id = ?2 AND product_id = ?3 AND variant_key = ?4").bind(quantity, guestId, product.db_id, selectedVariantKey).run();
+          const updated = await env.DB.prepare(`
+            UPDATE cart_items
+            SET quantity = ?1, updated_at = CURRENT_TIMESTAMP
+            WHERE guest_id = ?2 AND product_id = ?3 AND variant_key = ?4
+              AND EXISTS (
+                SELECT 1 FROM products p
+                WHERE p.id = cart_items.product_id AND p.is_active = 1
+                  AND p.stock >= ?1 + COALESCE((
+                    SELECT SUM(other.quantity) FROM cart_items other
+                    WHERE other.guest_id = ?2 AND other.product_id = ?3 AND other.variant_key != ?4
+                  ), 0)
+              )
+          `).bind(quantity, guestId, product.db_id, selectedVariantKey).run();
+          if (!updated.meta.changes) {
+            return json(request, { error: `此商品庫存僅剩 ${Math.max(0, Number(product.stock || 0))} 件，請調整數量。` }, 409, guestId);
+          }
         }
         return json(request, await cartSummary(env, guestId), 200, guestId);
       }
@@ -2868,6 +2955,8 @@ export default {
         }
         const guestId = getGuestId(request);
         const cart = await cartSummary(env, guestId);
+        const stockIssue = cartStockIssue(cart);
+        if (stockIssue) return json(request, { error: `「${stockIssue.title}」庫存僅剩 ${stockIssue.stock} 件，請調整購物車數量。` }, 409, guestId);
         const shippingMethod = strictTextFromBody(body, "shippingMethod", "pickup", 20, true);
         if (!shippingMethod) return json(request, { error: "物流方式格式無效。" }, 400, guestId);
         if (!shippingMethod || !["pickup", "frozen"].includes(shippingMethod)) {
@@ -3184,6 +3273,8 @@ export default {
         }
         const cart = await cartSummary(env, guestId);
         if (!cart.items.length) return json(request, { error: "購物車是空的。" }, 400);
+        const stockIssue = cartStockIssue(cart);
+        if (stockIssue) return json(request, { error: `「${stockIssue.title}」庫存僅剩 ${stockIssue.stock} 件，請調整購物車數量。` }, 409, guestId);
 
         const coupon = await couponDiscount(env, body.couponCode, cart.subtotal);
         if (coupon.error) return json(request, { error: coupon.error }, 400);
@@ -3220,7 +3311,7 @@ export default {
         const shippingFee = shippingMethod === "frozen" ? frozenShippingFee(cart.items) : 0;
         const discount = coupon.discount;
         const total = Number((cart.subtotal + shippingFee - discount).toFixed(2));
-        const orderNumber = `S${Date.now().toString(36).toUpperCase()}`;
+        const orderNumber = `S${Date.now().toString(36).toUpperCase()}-${randomToken().slice(0, 8).toUpperCase()}`;
         const addressJson = JSON.stringify({
           fullName: name,
           phone,
@@ -3229,12 +3320,23 @@ export default {
           zip,
         });
 
-        await env.DB.prepare(`
+        const checkoutStatements = [env.DB.prepare(`
           INSERT INTO orders (
             user_id, order_number, total_amount, status, customer_name, customer_email,
             customer_phone, shipping_method, shipping_address, fulfillment_date,
-            customer_note, shipping_fee, discount_amount
-          ) VALUES (?1, ?2, ?3, 'pending_payment', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            customer_note, shipping_fee, discount_amount, stock_reserved_at
+          )
+          SELECT ?1, ?2, ?3, 'pending_payment', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CURRENT_TIMESTAMP
+          WHERE EXISTS (SELECT 1 FROM cart_items WHERE guest_id = ?13)
+            AND NOT EXISTS (
+              SELECT 1
+              FROM (
+                SELECT product_id, SUM(quantity) AS requested_quantity
+                FROM cart_items WHERE guest_id = ?13 GROUP BY product_id
+              ) requested
+              LEFT JOIN products p ON p.id = requested.product_id
+              WHERE p.id IS NULL OR p.is_active != 1 OR p.stock < requested.requested_quantity
+            )
         `).bind(
           sessionUser?.id || null,
           orderNumber,
@@ -3248,16 +3350,33 @@ export default {
           customerNote || "",
           shippingFee,
           discount,
-        ).run();
+          guestId,
+        )];
+        for (const item of cart.items) {
+          checkoutStatements.push(env.DB.prepare(`
+            INSERT INTO order_items (order_id, product_id, product_name, price, quantity)
+            SELECT id, ?2, ?3, ?4, ?5 FROM orders WHERE order_number = ?1
+          `).bind(orderNumber, item.dbProductId, item.title, item.priceValue, item.qty));
+        }
+        const requestedByProduct = new Map<number, number>();
+        for (const item of cart.items) {
+          const productId = Number(item.dbProductId || 0);
+          requestedByProduct.set(productId, (requestedByProduct.get(productId) || 0) + Number(item.qty || 0));
+        }
+        for (const [productId, requestedQuantity] of requestedByProduct) {
+          checkoutStatements.push(env.DB.prepare(`
+            UPDATE products
+            SET stock = stock - ?1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?2 AND stock >= ?1
+              AND EXISTS (SELECT 1 FROM orders WHERE order_number = ?3 AND stock_released_at IS NULL)
+          `).bind(requestedQuantity, productId, orderNumber));
+        }
+        const checkoutResults = await env.DB.batch(checkoutStatements);
+        if (!checkoutResults[0]?.meta.changes) {
+          return json(request, { error: "部分商品庫存已變動，請重新整理購物車後再結帳。" }, 409, guestId);
+        }
 
         const order = await env.DB.prepare("SELECT id, order_number, total_amount, status, created_at FROM orders WHERE order_number = ?1").bind(orderNumber).first<Record<string, unknown>>();
-        for (const item of cart.items) {
-          const product = await findProduct(env, item.id);
-          await env.DB.prepare(`
-            INSERT INTO order_items (order_id, product_id, product_name, price, quantity)
-            VALUES (?1, ?2, ?3, ?4, ?5)
-          `).bind(order?.id, product?.db_id || null, item.title, item.priceValue, item.qty).run();
-        }
         if (sessionUser) {
           await env.DB.prepare(`
             UPDATE users SET name = ?1, phone = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3
@@ -3307,6 +3426,7 @@ export default {
           SELECT * FROM orders WHERE order_number = ?1 AND user_id = ?2 LIMIT 1
         `).bind(orderId, sessionUser.id).first<Record<string, unknown>>();
         if (!row) return json(request, { error: "找不到待付款訂單。" }, 404);
+        if (row.stock_released_at || String(row.status || "") === "cancelled") return json(request, { error: "此訂單已取消並歸還庫存，請重新下單。" }, 409);
         if (String(row.payment_status || "") === "paid") return json(request, { error: "此訂單已完成付款。" }, 409);
         if (String(row.payment_status || "") === "pending" && String(row.payment_url || "").trim()) {
           return json(request, { orderId, paymentUrl: String(row.payment_url) });
@@ -3464,7 +3584,8 @@ export default {
           return paymentRedirect(env, String(row.order_number || ""), "failed");
         }
         if (row && row.payment_status === "pending" && Number.isFinite(callbackExpiresAt) && callbackExpiresAt > Date.now() && !row.payment_callback_used_at) {
-          await env.DB.prepare("UPDATE orders SET payment_status = 'cancelled', payment_callback_used_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status != 'paid' AND payment_callback_used_at IS NULL").bind(row.id).run();
+          const cancelled = await env.DB.prepare("UPDATE orders SET payment_status = 'cancelled', payment_callback_used_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND payment_status != 'paid' AND payment_callback_used_at IS NULL").bind(row.id).run();
+          if (cancelled.meta.changes) await releaseOrderStock(env, row.id);
         }
         return paymentRedirect(env, String(row?.order_number || ""), "cancelled");
       }

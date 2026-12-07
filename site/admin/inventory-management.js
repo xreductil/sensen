@@ -10,6 +10,18 @@
   const productUpdateSignalKey = 'sensen-products-updated';
   const productUpdateChannelName = 'sensen-products-updated';
   const api = async (path, options = {}) => { const response = await fetch(path, { ...options, credentials: 'include', headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) } }); const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data.error || '操作失敗。'); return data; };
+  const loadAllProducts = async () => {
+    const items = [];
+    let page = 1;
+    let totalPages = 1;
+    do {
+      const data = await api(`/api/admin/products?page=${page}&pageSize=100`);
+      items.push(...(data.products || []));
+      totalPages = Math.max(1, Number(data.pagination?.totalPages || 1));
+      page += 1;
+    } while (page <= totalPages);
+    return items;
+  };
   const pageSize = 10;
   const topHouseCategories = [
     '頂家彌月｜波士頓派系列',
@@ -479,7 +491,7 @@
     dialog.showModal();
   }
 
-  async function load() { const data = await api('/api/admin/products'); products = data.products || []; renderFilters(); render(); }
+  async function load() { products = await loadAllProducts(); renderFilters(); render(); }
   $('#inventory-product-search').addEventListener('input', () => { currentPage = 1; render(); }); $('#inventory-category-filter').addEventListener('change', () => { currentPage = 1; render(); }); $('#inventory-visibility-filter').addEventListener('change', () => { currentPage = 1; render(); });
   ensureThumbnailEditor();
   ensureDietaryEditor();
