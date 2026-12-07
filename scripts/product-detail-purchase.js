@@ -562,13 +562,8 @@
   const productRequest = productId
     ? fetch(`/api/products/${encodeURIComponent(productId)}`, { cache: 'no-store', credentials: 'include', headers: { Accept: 'application/json' } })
     : fetch('/api/products', { cache: 'no-store', credentials: 'include', headers: { Accept: 'application/json' } });
-  if (fallbackProduct) {
-    syncProductDetails(fallbackProduct);
-    renderPurchase(fallbackProduct);
-    productPage.dataset.productLoaded = 'true';
-  }
   productRequest
-    .then(response => response.ok ? response.json() : Promise.reject(new Error('無法載入商品資料。')))
+    .then(response => response.ok ? response.json() : Promise.reject(new Error(response.status === 404 ? '此商品已下架或不存在。' : '商品資料暫時無法載入。')))
     .then(data => {
       const products = Array.isArray(data.products) ? data.products : data.product ? [data.product] : [];
       const product = products.find(item => productId && item.id === productId)
@@ -590,6 +585,12 @@
     })
     .catch(error => {
       console.warn(error);
-      if (!fallbackProduct) showError(error.message || '商品資料載入失敗。');
+      titleElement.textContent = '商品暫時無法提供';
+      setText(productPage.querySelector('[data-product-description-value]'), error.message || '商品資料載入失敗。');
+      productPage.querySelector('[data-product-gallery]')?.replaceChildren();
+      productPage.querySelector('[data-product-purchase-slot]')?.replaceChildren();
+      const related = productPage.querySelector('[data-product-related]');
+      if (related) related.hidden = true;
+      productPage.dataset.productLoaded = 'false';
     });
 })();

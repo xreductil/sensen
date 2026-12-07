@@ -42,6 +42,7 @@
       legacyCards.forEach(card => {
         const id = legacyProductId(card);
         const product = products.get(id);
+        card.hidden = !product;
         if (!product) return;
         // 頂家彌月分類卡片維持顯示原價；詳細頁與購物車會依數量套用特價。
         const value = id.startsWith('top-house-') ? (product.originalPrice || productDefaultPrice(product)) : productDefaultPrice(product);

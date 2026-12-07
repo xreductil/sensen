@@ -450,7 +450,7 @@ function topHouseProductCardMarkup([title, image, price, id], className = "", de
   const priceMarkup = `<span class="cake-product-price top-house-product-price">${escapeHtml(formatProductPrice(originalPrice))}</span>`;
   const descriptionMarkup = displayDescription ? `<span class="cake-product-description top-house-product-description">${escapeHtml(displayDescription)}</span>` : "";
   const purchaseMarkup = withPurchase ? topHousePurchaseMarkup(id) : "";
-  return `<article class="cake-product-card top-house-product-card${className ? ` ${className}` : ""}">
+  return `<article class="cake-product-card top-house-product-card${className ? ` ${className}` : ""}" hidden>
     <a class="cake-product-card-link top-house-product-card-link" href="${escapeAttr(href)}"><span class="cake-product-image top-house-product-image"><img src="/images/${escapeAttr(image)}" alt="${escapeAttr(title)}" loading="lazy"></span></a>
     <div class="cake-product-meta top-house-product-meta"><a class="cake-product-title-link" href="${escapeAttr(href)}"><span class="cake-product-title top-house-product-title">${escapeHtml(displayTitle)}</span>${priceMarkup}${descriptionMarkup}</a>${purchaseMarkup}</div>
   </article>`;
@@ -1836,10 +1836,18 @@ function layout({ title, pathLabel, content, isHome = false, isAbout = false, is
     const loadProducts = async () => {
       if (loaded) return;
       try {
-        const response = await fetch('/api/products', { cache: 'no-store', headers: { Accept: 'application/json' } });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || '商品資料暫時無法載入。');
-        products = Array.isArray(data.products) ? data.products.filter(product => product.published !== false) : [];
+        const allProducts = [];
+        let page = 1;
+        let totalPages = 1;
+        do {
+          const response = await fetch('/api/products?page=' + page + '&pageSize=100', { cache: 'no-store', headers: { Accept: 'application/json' } });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || '商品資料暫時無法載入。');
+          allProducts.push(...(Array.isArray(data.products) ? data.products : []));
+          totalPages = Math.max(1, Number(data.pagination?.totalPages || 1));
+          page += 1;
+        } while (page <= totalPages);
+        products = allProducts.filter(product => product.published !== false);
         loaded = true;
       } catch (error) {
         results.innerHTML = '<p class="site-search-empty">' + escapeHtml(error.message || '商品資料暫時無法載入。') + '</p>';

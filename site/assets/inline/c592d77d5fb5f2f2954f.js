@@ -49,10 +49,18 @@
     const loadProducts = async () => {
       if (loaded) return;
       try {
-        const response = await fetch('/api/products', { cache: 'no-store', headers: { Accept: 'application/json' } });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || '商品資料暫時無法載入。');
-        products = Array.isArray(data.products) ? data.products.filter(product => product.published !== false) : [];
+        const allProducts = [];
+        let page = 1;
+        let totalPages = 1;
+        do {
+          const response = await fetch('/api/products?page=' + page + '&pageSize=100', { cache: 'no-store', headers: { Accept: 'application/json' } });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || '商品資料暫時無法載入。');
+          allProducts.push(...(Array.isArray(data.products) ? data.products : []));
+          totalPages = Math.max(1, Number(data.pagination?.totalPages || 1));
+          page += 1;
+        } while (page <= totalPages);
+        products = allProducts.filter(product => product.published !== false);
         loaded = true;
       } catch (error) {
         results.innerHTML = '<p class="site-search-empty">' + escapeHtml(error.message || '商品資料暫時無法載入。') + '</p>';

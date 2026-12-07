@@ -1886,6 +1886,10 @@ body.site-search-open { overflow: hidden; }
   cursor: pointer;
 }
 
+.top-house-product-card[hidden] {
+  display: none !important;
+}
+
 .cake-product-card-link {
   display: block;
   color: inherit;
