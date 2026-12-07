@@ -901,6 +901,7 @@ const NAV_ITEMS = [
   ["最新消息", "/%e6%9c%80%e6%96%b0%e6%b6%88%e6%81%af/"],
   ["線上商城", "/%e7%94%a2%e5%93%81%e4%bb%8b%e7%b4%b9/"],
   ["酒會/茶會", `${encodeURI(TEA_PARTY_PATH)}/`],
+  ["伴手禮", "/%e7%94%a2%e5%93%81%e4%bb%8b%e7%b4%b9/%e4%bc%b4%e6%89%8b%e7%a6%ae/"],
   ["頂家彌月專區", "/%e9%a0%82%e5%ae%b6%e5%bd%8c%e6%9c%88/%e6%b3%a2%e5%a3%ab%e9%a0%93%e6%b4%be%e7%b3%bb%e5%88%97/"],
   ["常見問題", "/%e5%b8%b8%e8%a6%8b%e5%95%8f%e9%a1%8c/"],
   ["門市資訊", "/%e9%96%80%e5%b8%82%e8%b3%87%e8%a8%8a/"],
@@ -924,7 +925,6 @@ const BRANDED_HERO_PATHS = new Set([
 
 const NAV_CHILDREN = new Map([
   ["線上商城", [
-    ["伴手禮", "/%e7%94%a2%e5%93%81%e4%bb%8b%e7%b4%b9/%e4%bc%b4%e6%89%8b%e7%a6%ae/"],
     ["長條蛋糕", `${encodeURI(ONLINE_LONG_CAKE_PATH)}/`],
     ["點心餐盒", `${encodeURI(ONLINE_TEA_PARTY_PATH)}/`],
     ["歐式麵包(冷凍)", `${encodeURI(FROZEN_BREAD_PATH)}/`],

@@ -3343,7 +3343,7 @@ body:has(.menu.is-open)::after {
   background: #fff;
 }
 
-body:has(.souvenir-page) .menu-item:nth-child(3) > a,
+body:has(.souvenir-page) .menu-item:nth-child(5) > a,
 body:has(.coffee-page) .menu-item:nth-child(3) > a {
   color: var(--brown-2);
   border-bottom: 4px solid var(--brown-2);
@@ -5941,8 +5941,8 @@ body:has(.tea-party-page) .menu-item:nth-child(4) > a {
 /* Baby-month tasting application page */
 body:has(.taste-apply-page) { background: #f9e6e7; color: #5d4a49; }
 body:has(.taste-apply-page) .page-main { overflow: hidden; }
-body:has(.taste-apply-page) .menu-item:nth-child(5) > a { color: #ae624b; }
-body:has(.taste-apply-page) .menu-item:nth-child(5) > a::after { background: #ae624b; }
+body:has(.taste-apply-page) .menu-item:nth-child(6) > a { color: #ae624b; }
+body:has(.taste-apply-page) .menu-item:nth-child(6) > a::after { background: #ae624b; }
 .taste-apply-page { --taste-ink: #584746; --taste-gold: #ca953f; background: linear-gradient(rgba(207, 89, 112, .2), rgba(207, 89, 112, .2)), url("/images/baby-cake-apply-bg2.webp") center top / cover fixed no-repeat; }
 .taste-apply-hero { position: relative; min-height: 1460px; padding: 122px 24px 150px; box-sizing: border-box; background: transparent; }
 .taste-apply-hero-copy { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; color: #fff; text-align: center; }
@@ -5984,8 +5984,8 @@ body:has(.taste-apply-page) .menu-item:nth-child(5) > a::after { background: #ae
 
 
 /* FAQ page based on the reference accordion layout */
-body:has(.faq-page) .menu-item:nth-child(6) > a { color: #ae624b; }
-body:has(.faq-page) .menu-item:nth-child(6) > a::after { background: #ae624b; }
+body:has(.faq-page) .menu-item:nth-child(7) > a { color: #ae624b; }
+body:has(.faq-page) .menu-item:nth-child(7) > a::after { background: #ae624b; }
 .faq-page { padding: 0 0 18px; background: #fff; color: #4d4c4c; }
 .faq-wheat { position: relative; z-index: 2; width: 80px; height: 78px; margin: -22px auto 84px; }
 .faq-wheat img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -6025,8 +6025,8 @@ body:has(.faq-page) .menu-item:nth-child(6) > a::after { background: #ae624b; }
 }
 
 /* Store information page */
-body:has(.store-info-page) .menu-item:nth-child(7) > a { color: #ae624b; }
-body:has(.store-info-page) .menu-item:nth-child(7) > a::after { background: #ae624b; }
+body:has(.store-info-page) .menu-item:nth-child(8) > a { color: #ae624b; }
+body:has(.store-info-page) .menu-item:nth-child(8) > a::after { background: #ae624b; }
 .store-info-page { --store-brown: #7b390c; --store-gold: #e9cda0; background: #f2f3f1; color: #4d4c4c; }
 .store-info-stores { padding: 48px 32px 92px; background: url("/images/full-bg.webp") center / cover fixed; }
 .store-info-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 56px; width: min(1700px, 100%); margin: 0 auto; align-items: start; }
@@ -6124,8 +6124,8 @@ body:has(.store-info-page) .menu-item:nth-child(7) > a::after { background: #ae6
 
 
 /* 鄉村乳酪禮盒專用版型 */
-body:has(.country-cheese-page) .menu-item:nth-child(5) > a { color: #ae624b; }
-body:has(.country-cheese-page) .menu-item:nth-child(5) > a::after { background: #ae624b; }
+body:has(.country-cheese-page) .menu-item:nth-child(6) > a { color: #ae624b; }
+body:has(.country-cheese-page) .menu-item:nth-child(6) > a::after { background: #ae624b; }
 .country-cheese-page .big-bear-hero {
   background: url("/images/headtitle-bg8.webp") center top / cover no-repeat;
 }
@@ -6147,8 +6147,8 @@ body:has(.country-cheese-page) .menu-item:nth-child(5) > a::after { background: 
 
 
 /* 彌月長條蛋糕專用版型 */
-body:has(.long-cake-page) .menu-item:nth-child(5) > a { color: #ae624b; }
-body:has(.long-cake-page) .menu-item:nth-child(5) > a::after { background: #ae624b; }
+body:has(.long-cake-page) .menu-item:nth-child(6) > a { color: #ae624b; }
+body:has(.long-cake-page) .menu-item:nth-child(6) > a::after { background: #ae624b; }
 .long-cake-page { overflow: hidden; color: #4b423f; background: #fff; }
 .long-cake-hero {
   min-height: 242px;
@@ -6406,8 +6406,8 @@ body:has(.long-cake-page) .menu-item:nth-child(5) > a::after { background: #ae62
 
 
 /* 圓圓派專用版型 */
-body:has(.round-pie-page) .menu-item:nth-child(5) > a { color: #ae624b; }
-body:has(.round-pie-page) .menu-item:nth-child(5) > a::after { background: #ae624b; }
+body:has(.round-pie-page) .menu-item:nth-child(6) > a { color: #ae624b; }
+body:has(.round-pie-page) .menu-item:nth-child(6) > a::after { background: #ae624b; }
 .round-pie-page { overflow: hidden; color: #17271d; background: #fff; }
 .round-pie-hero {
   min-height: 242px;
@@ -6522,11 +6522,11 @@ body:has(.round-pie-page) .menu-item:nth-child(5) > a::after { background: #ae62
 }
 
 /* 彌月搭配單品：五欄商品展示版型，依照提供的參考頁面重整。 */
-body:has(.pairing-page) .menu-item:nth-child(5) > a {
+body:has(.pairing-page) .menu-item:nth-child(6) > a {
   color: #ae624b;
 }
 
-body:has(.pairing-page) .menu-item:nth-child(5) > a::after {
+body:has(.pairing-page) .menu-item:nth-child(6) > a::after {
   height: 4px;
   background: #ae624b;
   transform: scaleX(1);
@@ -6837,11 +6837,11 @@ body:has(.pairing-page) .menu-item:nth-child(5) > a::after {
 }
 
 /* 彌月謝卡：保留謝卡原始比例的雙欄展示版型。 */
-body:has(.thankyou-page) .menu-item:nth-child(5) > a {
+body:has(.thankyou-page) .menu-item:nth-child(6) > a {
   color: #ae624b;
 }
 
-body:has(.thankyou-page) .menu-item:nth-child(5) > a::after {
+body:has(.thankyou-page) .menu-item:nth-child(6) > a::after {
   height: 4px;
   background: #ae624b;
   transform: scaleX(1);
