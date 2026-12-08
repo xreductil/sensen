@@ -132,13 +132,19 @@
     if (fields.shipping.value !== 'pickup' && (!fields.address.value.trim() || !fields.phone.value.trim())) { setMessage('[data-checkout-submit-message]', '宅配訂單請先填寫收件地址與電話。', true); return; }
     await saveProfileToAccount().catch(() => {});
     root.querySelectorAll('[data-checkout-submit]').forEach(item => { item.disabled = true; item.textContent = '送出中…'; });
+    let createdOrderId = '';
     try {
       const customerNote = [fields.shipping.value === 'pickup' ? '取貨門市：' + fields.pickupStore.value : '', fields.shipping.value === 'pickup' ? '取貨時間：' + fields.pickupTime.value : '', fields.note.value.trim()].filter(Boolean).join('\n');
       const data = await api('/api/checkout', { method: 'POST', body: JSON.stringify({ name: fields.name.value.trim(), email: fields.email.value.trim(), phone: fields.phone.value.trim(), fulfillmentDate: fields.pickup.value, couponCode: fields.coupon.value.trim(), shippingMethod: fields.shipping.value, shippingAddress: { fullName: fields.name.value.trim(), phone: fields.phone.value.trim(), address: fields.address?.value.trim() || '', city: fields.city?.value.trim() || '', zip: fields.zip?.value.trim() || '' }, customerNote }) });
+      createdOrderId = String(data.order?.id || '');
       const payment = await api('/api/line-pay/request', { method: 'POST', body: JSON.stringify({ orderId: data.order?.id || '' }) });
       localStorage.removeItem('sensen-cart-coupon'); localStorage.removeItem('sensen-cart-pickup'); localStorage.removeItem('sensen-cart-shipping'); localStorage.removeItem('sensen-cart-recipient'); localStorage.removeItem('sensen-cart-email'); localStorage.removeItem('sensen-cart-phone'); localStorage.removeItem('sensen-cart-address'); localStorage.removeItem('sensen-cart-city'); localStorage.removeItem('sensen-cart-zip'); localStorage.removeItem('sensen-cart-note');
       window.location.assign(payment.paymentUrl);
     } catch (error) {
+      if (createdOrderId) {
+        window.location.assign('/orders/?order=' + encodeURIComponent(createdOrderId) + '&payment=failed');
+        return;
+      }
       setMessage('[data-checkout-submit-message]', readableError(error, '訂單送出失敗，請確認資料後再試。'), true);
       root.querySelectorAll('[data-checkout-submit]').forEach(item => { item.disabled = false; item.textContent = '前往結帳'; });
     }

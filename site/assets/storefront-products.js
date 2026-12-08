@@ -48,6 +48,15 @@
         const value = id.startsWith('top-house-') ? (product.originalPrice || productDefaultPrice(product)) : productDefaultPrice(product);
         const price = card.querySelector('.cake-product-price');
         if (price) price.textContent = formatPrice(value);
+        const title = card.querySelector('.top-house-product-title');
+        if (title) title.textContent = String(product.title || '商品');
+        const description = card.querySelector('.top-house-product-description');
+        if (description) description.textContent = String(product.desc || '');
+        const image = card.querySelector('.top-house-product-image img');
+        if (image && product.img) {
+          image.src = String(product.img).replace(/^\/assets\/images\//i, '/images/');
+          image.alt = String(product.title || '商品');
+        }
         card.classList.toggle('is-sold-out', Number(product.quantity || 0) <= 0);
       });
     } catch (error) {

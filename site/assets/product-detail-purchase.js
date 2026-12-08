@@ -129,7 +129,8 @@
     return money(amount);
   };
   const pagePath = decodeURI(window.location.pathname).replace(/\/$/, '');
-  const productId = productPage.dataset.productId || '';
+  const productId = productPage.dataset.productId || (pagePath.startsWith('/product-item/')
+    ? decodeURIComponent(pagePath.slice('/product-item/'.length)) : '');
   const fallbackProduct = (() => {
     try { return JSON.parse(productPage.dataset.productFallback || 'null'); } catch { return null; }
   })();

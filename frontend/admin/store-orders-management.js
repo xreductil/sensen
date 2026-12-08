@@ -11,6 +11,14 @@
   };
   const labels = { created: '訂單已建立', pending_payment: '待付款', processing: '處理中', shipped: '已出貨', ready_for_pickup: '待取貨', completed: '已完成', picked_up: '已取貨', cancelled: '取消' };
   const api = async (path, options = {}) => { const response = await fetch(path, { ...options, credentials: 'include', headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) } }); const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data.error || '操作失敗。'); return data; };
+  const allPages = async (path, key) => {
+    const rows = [];
+    for (let page = 1; ; page += 1) {
+      const data = await api(`${path}${path.includes('?') ? '&' : '?'}page=${page}&pageSize=100`);
+      rows.push(...(data[key] || []));
+      if (page >= Math.max(1, Number(data.pagination?.totalPages || 1))) return rows;
+    }
+  };
   let orders = [], customers = [];
   const orderDialog = $('#order-dialog');
   const customerDialog = $('#customer-dialog');
@@ -35,7 +43,9 @@
     form.elements.status.value = order.status || 'processing';
     form.elements.trackingNumber.value = order.trackingNumber || '';
     form.elements.notify.checked = false;
-    $('#order-detail-content').innerHTML = `<div class="row g-3"><div class="col-md-6"><h6>客戶資料</h6><p class="mb-1">${escapeHtml(order.customer?.name || '會員')}</p><p class="mb-1"><a href="mailto:${escapeHtml(order.customer?.email || '')}">${escapeHtml(order.customer?.email || '')}</a></p><p>${escapeHtml(order.customer?.phone || '—')}</p></div><div class="col-md-6"><h6>配送資訊</h6><p class="mb-1">${escapeHtml(order.shippingLabel || '門市自取')} · ${escapeHtml(order.fulfillmentDate || '')}</p><p>${order.shippingAddress ? escapeHtml([order.shippingAddress.zip, order.shippingAddress.city, order.shippingAddress.address].filter(Boolean).join(' ')) : '門市取貨'}</p></div></div><h6>商品明細</h6><div class="table-responsive"><table class="table table-sm"><tbody>${(order.items || []).map(item => `<tr><td>${escapeHtml(item.title)}</td><td>× ${Number(item.qty || 0)}</td><td class="text-end">${money(Number(item.priceValue || 0) * Number(item.qty || 0))}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="2">商品小計</th><th class="text-end">${money(order.subtotal)}</th></tr><tr><th colspan="2">運費</th><th class="text-end">${money(order.shippingFee)}</th></tr><tr><th colspan="2">合計</th><th class="text-end">${money(order.total)}</th></tr></tfoot></table></div><div class="alert alert-light mb-0"><strong>客戶備註：</strong>${escapeHtml(order.customerNote || '無')}</div>`;
+    form.elements.manualPayment.checked = false;
+    form.elements.manualPayment.disabled = !['unpaid', 'failed'].includes(order.paymentStatus);
+    $('#order-detail-content').innerHTML = `<p><strong>付款狀態：</strong>${order.paymentStatus === 'paid' ? '已付款' : '尚未登記付款'}</p><div class="row g-3"><div class="col-md-6"><h6>客戶資料</h6><p class="mb-1">${escapeHtml(order.customer?.name || '會員')}</p><p class="mb-1"><a href="mailto:${escapeHtml(order.customer?.email || '')}">${escapeHtml(order.customer?.email || '')}</a></p><p>${escapeHtml(order.customer?.phone || '—')}</p></div><div class="col-md-6"><h6>配送資訊</h6><p class="mb-1">${escapeHtml(order.shippingLabel || '門市自取')} · ${escapeHtml(order.fulfillmentDate || '')}</p><p>${order.shippingAddress ? escapeHtml([order.shippingAddress.zip, order.shippingAddress.city, order.shippingAddress.address].filter(Boolean).join(' ')) : '門市取貨'}</p></div></div><h6>商品明細</h6><div class="table-responsive"><table class="table table-sm"><tbody>${(order.items || []).map(item => `<tr><td>${escapeHtml(item.title)}</td><td>× ${Number(item.qty || 0)}</td><td class="text-end">${money(Number(item.priceValue || 0) * Number(item.qty || 0))}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="2">商品小計</th><th class="text-end">${money(order.subtotal)}</th></tr><tr><th colspan="2">運費</th><th class="text-end">${money(order.shippingFee)}</th></tr><tr><th colspan="2">合計</th><th class="text-end">${money(order.total)}</th></tr></tfoot></table></div><div class="alert alert-light mb-0"><strong>客戶備註：</strong>${escapeHtml(order.customerNote || '無')}</div>`;
     orderDialog.showModal();
   }
 
@@ -45,7 +55,8 @@
   }
 
   async function openCustomer(id) {
-    const data = await api('/api/admin/customers?id=' + encodeURIComponent(id));
+    const data = await api('/api/admin/customers?id=' + encodeURIComponent(id) + '&page=1&pageSize=100');
+    data.orders = await allPages('/api/admin/customers?id=' + encodeURIComponent(id), 'orders');
     const customer = data.customer;
     const address = customer.address;
     $('#customer-detail').innerHTML = `<h5>${escapeHtml(customer.name || '未命名')}</h5><p class="text-secondary mb-3">${escapeHtml(customer.email)} · ${escapeHtml(customer.phone || '未填寫電話')}</p><div class="customer-address-panel mb-3"><div class="d-flex align-items-center gap-2 mb-2"><i class="ti ti-map-pin text-primary"></i><strong>會員地址</strong></div><p class="mb-1">${escapeHtml(formatAddress(address))}</p>${address?.phone ? `<small class="text-secondary">地址電話：${escapeHtml(address.phone)}</small>` : ''}</div><p>訂單 ${customer.orderCount} 筆｜累計消費 ${money(customer.totalSpent)}</p><hr><h6>歷史訂單</h6>${data.orders.length ? data.orders.map(order => `<div class="d-flex justify-content-between border-bottom py-2"><span>#${escapeHtml(order.id)} · ${escapeHtml(labels[order.status] || order.status)}</span><strong>${money(order.total)}</strong></div>`).join('') : '<p class="text-secondary">尚無訂單。</p>'}`;
@@ -61,9 +72,9 @@
     const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'sensen-orders.' + (format === 'xls' ? 'xls' : 'csv'); link.click(); URL.revokeObjectURL(link.href);
   }
 
-  async function loadOrders() { const data = await api('/api/admin/orders'); orders = data.orders || []; renderOrders(); }
-  async function loadCustomers() { const data = await api('/api/admin/customers'); customers = data.customers || []; renderCustomers(); }
-  $('#order-form').addEventListener('submit', async event => { event.preventDefault(); const form = event.currentTarget; try { const data = await api('/api/admin/orders/status', { method: 'PATCH', body: JSON.stringify({ orderId: form.elements.orderId.value, status: form.elements.status.value, trackingNumber: form.elements.trackingNumber.value.trim(), notify: form.elements.notify.checked }) }); orderDialog.close(); const completion = data.order?.completionNotification; message(completion?.status === 'sent' ? '訂單已完成，客戶通知信已寄出。' : completion?.status === 'pending' ? '訂單已完成，但通知信暫時無法寄出。' : data.order?.shippingNotification?.status === 'pending' ? '訂單已更新；寄信服務尚未設定。' : '訂單已更新。'); await loadOrders(); } catch (error) { $('#order-form-message').textContent = error.message; } });
+  async function loadOrders() { orders = await allPages('/api/admin/orders', 'orders'); renderOrders(); }
+  async function loadCustomers() { customers = await allPages('/api/admin/customers', 'customers'); renderCustomers(); }
+  $('#order-form').addEventListener('submit', async event => { event.preventDefault(); const form = event.currentTarget; try { const data = await api('/api/admin/orders/status', { method: 'PATCH', body: JSON.stringify({ orderId: form.elements.orderId.value, status: form.elements.status.value, trackingNumber: form.elements.trackingNumber.value.trim(), notify: form.elements.notify.checked, manualPayment: form.elements.manualPayment.checked }) }); orderDialog.close(); const completion = data.order?.completionNotification; message(completion?.status === 'sent' ? '訂單已完成，客戶通知信已寄出。' : completion?.status === 'pending' ? '訂單已完成，但通知信暫時無法寄出。' : data.order?.shippingNotification?.status === 'pending' ? '訂單已更新；寄信服務尚未設定。' : '訂單已更新。'); await loadOrders(); } catch (error) { $('#order-form-message').textContent = error.message; } });
   $('#order-search').addEventListener('input', renderOrders); $('#order-status-filter').addEventListener('change', renderOrders); $('#order-date-from').addEventListener('change', renderOrders); $('#order-date-to').addEventListener('change', renderOrders);
   $('#export-csv').addEventListener('click', () => exportOrders('csv')); $('#export-xls').addEventListener('click', () => exportOrders('xls')); $('#refresh-all').addEventListener('click', async () => { await Promise.all([loadOrders(), loadCustomers()]); message('資料已更新。'); });
   Promise.all([loadOrders(), loadCustomers()]).catch(error => { $('#load-error').hidden = false; $('#load-error').textContent = error.message; });

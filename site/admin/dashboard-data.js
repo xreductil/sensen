@@ -307,6 +307,7 @@
         await loadDashboardData();
       } catch (error) {
         console.error(error);
+        setText('[data-admin-status]', error instanceof Error ? error.message : '訂單狀態更新失敗。');
         button.disabled = false;
         button.textContent = originalText;
       }
@@ -331,15 +332,21 @@
     .toLowerCase();
 
   const loadDashboardData = async () => {
-    const [productsResponse, ordersResponse, summaryResponse] = await Promise.all([
-      fetch('/api/products', { credentials: 'include' }),
-      fetch('/api/admin/orders', { credentials: 'include' }),
+    const loadPages = async (path, key) => {
+      const rows = [];
+      for (let page = 1; ; page += 1) {
+        const response = await fetch(`${path}${path.includes('?') ? '&' : '?'}page=${page}&pageSize=100`, { credentials: 'include' });
+        if (!response.ok) throw new Error('森森資料尚未連線。');
+        const data = await response.json();
+        rows.push(...(data[key] || []));
+        if (page >= Math.max(1, Number(data.pagination?.totalPages || 1))) return rows;
+      }
+    };
+    const [products, orderData, summaryResponse] = await Promise.all([
+      loadPages('/api/products', 'products'),
+      loadPages('/api/admin/orders', 'orders'),
       fetch('/api/admin/summary', { credentials: 'include' })
     ]);
-    if (!productsResponse.ok || !ordersResponse.ok) throw new Error('森森資料尚未連線。');
-
-    const products = (await productsResponse.json()).products || [];
-    const orderData = (await ordersResponse.json()).orders || [];
     const summary = summaryResponse.ok ? ((await summaryResponse.json()).summary || null) : null;
     const productIds = new Set(products.map(product => String(product.id)));
     const productIdsByTitle = new Map(products.map(product => [normalizeTitle(product.title), String(product.id)]));
@@ -349,7 +356,7 @@
       return productIdsByTitle.get(normalizeTitle(item.title)) || '';
     };
     const orders = orderData.filter(order => Array.isArray(order.items) && order.items.length > 0);
-    const activeOrders = orders.filter(order => String(order.status || '').toLowerCase() !== 'cancelled');
+    const activeOrders = orders.filter(order => order.paymentStatus === 'paid' && String(order.status || '').toLowerCase() !== 'cancelled');
 
     const sold = new Map();
     activeOrders.forEach(order => (order.items || []).forEach(item => {
@@ -383,7 +390,7 @@
     const activeSales = activeOrders.reduce((sum, order) => sum + Math.max(0, Number(order.total || 0)), 0);
     const activeItemCount = activeOrders.reduce((sum, order) => sum + (order.items || []).reduce((itemSum, item) => itemSum + Math.max(0, Number(item.qty || 0)), 0), 0);
     setText('[data-admin-stat="sales"]', money(activeSales));
-    setText('[data-admin-stat="products"]', products.length);
+    setText('[data-admin-stat="products"]', summary?.productCount ?? products.length);
     setText('[data-admin-stat="orders"]', orders.length);
     setText('[data-admin-stat="items"]', activeItemCount);
     setText('[data-admin-summary="completed-sales"]', money(summary?.completedSales ?? activeOrders.filter(order => ['completed', 'picked_up'].includes(String(order.status || '').toLowerCase())).reduce((sum, order) => sum + Number(order.total || 0), 0)));

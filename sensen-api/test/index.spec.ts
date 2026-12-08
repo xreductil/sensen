@@ -324,6 +324,56 @@ describe("sensen-api Worker", () => {
     expect(order?.stock_released_at).toBeTruthy();
   });
 
+  it("merges a browser cart into the member cart and keeps it available on another device", async () => {
+    const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const slug = `shared-cart-${suffix}`;
+    await env.DB.prepare("INSERT INTO products (name, slug, price, stock, is_active, metadata_json) VALUES ('會員購物車商品', ?1, 100, 10, 1, '{}')")
+      .bind(slug).run();
+    const member = await createSession(`購物車會員 ${suffix}`, `shared-cart-${suffix}@example.com`);
+    const guest = `sensen_guest=browser-${suffix}`;
+    const add = await SELF.fetch("https://example.com/api/cart/add", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: guest },
+      body: JSON.stringify({ productId: slug, qty: 2 }),
+    });
+    expect(add.status).toBe(200);
+    const merged = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: `${guest}; ${member.cookie}` } });
+    expect((await merged.json() as { items: Array<{ qty: number }> }).items[0]?.qty).toBe(2);
+    const otherDevice = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: `sensen_guest=other-${suffix}; ${member.cookie}` } });
+    expect((await otherDevice.json() as { items: Array<{ qty: number }> }).items[0]?.qty).toBe(2);
+    const oldGuest = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: guest } });
+    expect((await oldGuest.json() as { items: unknown[] }).items).toHaveLength(0);
+  });
+
+  it("requires payment confirmation before fulfillment and reverses earned points on cancellation", async () => {
+    const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const member = await createSession(`收款會員 ${suffix}`, `manual-payment-${suffix}@example.com`);
+    const admin = await createSession(`收款管理員 ${suffix}`, `manual-payment-admin-${suffix}@example.com`, "admin");
+    const privilegedCustomer = await SELF.fetch(`https://example.com/api/admin/customers?id=${admin.id}`, { headers: { cookie: admin.cookie } });
+    expect(privilegedCustomer.status).toBe(404);
+    const orderId = `MANUAL-${suffix}`;
+    await env.DB.prepare("INSERT INTO orders (user_id, order_number, total_amount, status, payment_status) VALUES (?1, ?2, 200, 'pending_payment', 'unpaid')")
+      .bind(member.id, orderId).run();
+    const update = async (status: string, manualPayment = false) => SELF.fetch("https://example.com/api/admin/orders/status", {
+      method: "PATCH",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: admin.cookie },
+      body: JSON.stringify({ orderId, status, manualPayment }),
+    });
+    expect((await update("picked_up")).status).toBe(409);
+    expect((await update("picked_up", true)).status).toBe(200);
+    const paid = await env.DB.prepare("SELECT status, payment_status, payment_method FROM orders WHERE order_number = ?1")
+      .bind(orderId).first<{ status: string; payment_status: string; payment_method: string }>();
+    expect(paid).toMatchObject({ status: "picked_up", payment_status: "paid", payment_method: "manual" });
+    const beforeCancel = await env.DB.prepare("SELECT COALESCE(SUM(points), 0) AS balance FROM member_point_transactions WHERE user_id = ?1 AND source_id = ?2")
+      .bind(member.id, orderId).first<{ balance: number }>();
+    expect(Number(beforeCancel?.balance)).toBe(2);
+    expect((await update("cancelled")).status).toBe(200);
+    expect((await update("cancelled")).status).toBe(200);
+    const afterCancel = await env.DB.prepare("SELECT COALESCE(SUM(points), 0) AS balance FROM member_point_transactions WHERE user_id = ?1 AND source_id = ?2")
+      .bind(member.id, orderId).first<{ balance: number }>();
+    expect(Number(afterCancel?.balance)).toBe(0);
+  });
+
   it("rejects state-changing requests from untrusted origins", async () => {
     const response = await SELF.fetch("https://example.com/api/cart/add", {
       method: "POST",

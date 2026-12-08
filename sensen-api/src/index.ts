@@ -981,6 +981,27 @@ const getSessionUser = async (env: Env, request: Request) => {
   });
 };
 
+const cartOwner = async (env: Env, request: Request, knownUser?: UserRow | null) => {
+  const browserId = getGuestId(request);
+  const user = knownUser === undefined ? await getSessionUser(env, request) : knownUser;
+  if (!user) return { id: browserId, browserId };
+  const id = `member:${user.id}`;
+  if (browserId !== id) {
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO cart_items (guest_id, product_id, variant_key, selected_options_json, quantity)
+        SELECT ?1, product_id, variant_key, selected_options_json, quantity
+        FROM cart_items WHERE guest_id = ?2
+        ON CONFLICT (guest_id, product_id, variant_key)
+        DO UPDATE SET quantity = MIN(99, cart_items.quantity + excluded.quantity),
+          updated_at = CURRENT_TIMESTAMP
+      `).bind(id, browserId),
+      env.DB.prepare("DELETE FROM cart_items WHERE guest_id = ?1").bind(browserId),
+    ]);
+  }
+  return { id, browserId };
+};
+
 const publicUser = (user: UserRow) => ({
   id: user.id,
   name: user.name || "會員",
@@ -2711,15 +2732,47 @@ export default {
           const trackingNumber = strictTextInput(body.trackingNumber, 100);
           const allowedStatuses = ["created", "pending", "pending_payment", "processing", "shipped", "ready_for_pickup", "completed", "picked_up", "cancelled"];
           if (!orderId || !status || trackingNumber === null || !allowedStatuses.includes(status)) return json(request, { error: "訂單狀態資料格式錯誤。" }, 400);
-          const existing = await env.DB.prepare("SELECT id, status, stock_released_at FROM orders WHERE order_number = ?1 OR CAST(id AS TEXT) = ?1 LIMIT 1").bind(orderId).first<{ id: number; status: string; stock_released_at: string | null }>();
+          const existing = await env.DB.prepare("SELECT id, status, payment_status, stock_released_at FROM orders WHERE order_number = ?1 OR CAST(id AS TEXT) = ?1 LIMIT 1").bind(orderId).first<{ id: number; status: string; payment_status: string; stock_released_at: string | null }>();
           if (!existing) return json(request, { error: "找不到訂單。" }, 404);
           if (existing.stock_released_at && status !== "cancelled") {
             return json(request, { error: "此訂單已取消並歸還庫存，不能重新開啟；請建立新訂單。" }, 409);
+          }
+          const manualPayment = body.manualPayment === true;
+          if (manualPayment && !["admin", "order_manager"].includes(String(admin.role || ""))) {
+            return json(request, { error: "此帳號沒有人工收款登記權限。" }, 403);
+          }
+          if (manualPayment && !["processing", "shipped", "ready_for_pickup", "completed", "picked_up"].includes(status)) {
+            return json(request, { error: "登記人工收款時，請將訂單設為處理中或後續狀態。" }, 400);
+          }
+          if (manualPayment && !["unpaid", "failed"].includes(existing.payment_status)) {
+            return json(request, { error: "此訂單已有付款流程或已取消，不能登記人工收款。" }, 409);
+          }
+          if (["processing", "shipped", "ready_for_pickup", "completed", "picked_up"].includes(status) && existing.payment_status !== "paid" && !manualPayment) {
+            return json(request, { error: "請先確認 LINE Pay 已付款，或明確登記門市／人工收款。" }, 409);
+          }
+          if (manualPayment) {
+            const paid = await env.DB.prepare(`
+              UPDATE orders SET payment_status = 'paid', payment_method = 'manual', paid_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?1 AND payment_status IN ('unpaid', 'failed') AND stock_released_at IS NULL
+            `).bind(existing.id).run();
+            if (!paid.meta.changes) return json(request, { error: "訂單付款狀態已變更，請重新整理。" }, 409);
           }
           if (status === "cancelled") {
             await releaseOrderStock(env, existing.id);
             await env.DB.prepare("UPDATE orders SET status = 'cancelled', tracking_number = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2")
               .bind(trackingNumber, existing.id).run();
+            await env.DB.prepare(`
+              INSERT OR IGNORE INTO member_point_transactions (user_id, points, description, source_type, source_id)
+              SELECT t.user_id, -t.points, '訂單 ' || o.order_number || ' 取消扣回', 'order_reversal', o.order_number
+              FROM orders o JOIN member_point_transactions t
+                ON t.source_type = 'order' AND t.source_id = o.order_number
+              WHERE o.id = ?1 AND o.status = 'cancelled'
+                AND NOT EXISTS (
+                  SELECT 1 FROM member_point_transactions r
+                  WHERE r.source_type = 'order_reversal' AND r.source_id = o.order_number
+                )
+            `).bind(existing.id).run();
           } else {
             await env.DB.prepare(`UPDATE orders SET status = ?1, tracking_number = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3`)
               .bind(status, trackingNumber, existing.id).run();
@@ -2737,7 +2790,7 @@ export default {
             LEFT JOIN categories c ON c.id = p.category_id
             WHERE oi.order_id = ?1 ORDER BY oi.id ASC
           `).bind(existing.id).all<Record<string, unknown>>();
-          const pointReward = status === "completed" && row ? await awardCompletedOrderPoints(env, row) : null;
+          const pointReward = ["completed", "picked_up"].includes(status) && row ? await awardCompletedOrderPoints(env, row) : null;
           const completionNotification = status === "completed" && String(existing.status || "").toLowerCase() !== "completed"
             ? await sendOrderCompletionEmail(env, row || {}, items.results.map(adminOrderItemFromRow))
             : { status: "not_requested", recipient: row?.customer_email || row?.user_email || "" };
@@ -2759,9 +2812,10 @@ export default {
               FROM users u LEFT JOIN user_addresses a ON a.id = (
                 SELECT id FROM user_addresses WHERE user_id = u.id ORDER BY is_default DESC, id ASC LIMIT 1
               ) WHERE u.id = ?1
+                AND (u.role IS NULL OR u.role NOT IN ('admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager'))
             `).bind(customerId).first<Record<string, unknown>>();
             if (!row) return json(request, { error: "找不到會員。" }, 404);
-            const totals = await env.DB.prepare("SELECT COUNT(*) AS orderCount, COALESCE(SUM(total_amount), 0) AS totalSpent FROM orders WHERE user_id = ?1").bind(row.id).first<{ orderCount: number; totalSpent: number }>();
+            const totals = await env.DB.prepare("SELECT COUNT(*) AS orderCount, COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status != 'cancelled' THEN total_amount ELSE 0 END), 0) AS totalSpent FROM orders WHERE user_id = ?1").bind(row.id).first<{ orderCount: number; totalSpent: number }>();
             const orderPagination = readPagination(url, 50);
             const orders = await env.DB.prepare("SELECT order_number AS id, total_amount AS total, status, created_at AS createdAt FROM orders WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3")
               .bind(row.id, orderPagination.pageSize, orderPagination.offset).all<Record<string, unknown>>();
@@ -2781,14 +2835,15 @@ export default {
             });
           }
           const pagination = readPagination(url);
-          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM users WHERE role IS NULL OR role != 'admin'").first<{ count: number }>();
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM users WHERE role IS NULL OR role NOT IN ('admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager')").first<{ count: number }>();
           const result = await env.DB.prepare(`
             SELECT u.id, u.name, u.email, u.phone,
               a.full_name AS address_name, a.address, a.city, a.zip,
-              COUNT(o.id) AS orderCount, COALESCE(SUM(o.total_amount), 0) AS totalSpent
+              COUNT(o.id) AS orderCount, COALESCE(SUM(CASE WHEN o.payment_status = 'paid' AND o.status != 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalSpent
             FROM users u
             LEFT JOIN user_addresses a ON a.id = (SELECT id FROM user_addresses WHERE user_id = u.id ORDER BY is_default DESC, id ASC LIMIT 1)
             LEFT JOIN orders o ON o.user_id = u.id
+            WHERE u.role IS NULL OR u.role NOT IN ('admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager')
             GROUP BY u.id ORDER BY u.created_at DESC
             LIMIT ?1 OFFSET ?2
           `).bind(pagination.pageSize, pagination.offset).all<Record<string, unknown>>();
@@ -2835,19 +2890,25 @@ export default {
         if (url.pathname === "/api/admin/summary" && request.method === "GET") {
           const totals = await env.DB.prepare(`
             SELECT COUNT(*) AS orderCount,
-              COALESCE(SUM(total_amount), 0) AS totalSales,
-              COALESCE(SUM(CASE WHEN status IN ('completed', 'picked_up') THEN total_amount ELSE 0 END), 0) AS completedSales,
-              COALESCE(SUM(CASE WHEN status NOT IN ('completed', 'picked_up', 'cancelled') THEN total_amount ELSE 0 END), 0) AS pendingSales,
-              SUM(CASE WHEN status IN ('completed', 'picked_up') THEN 1 ELSE 0 END) AS completedOrderCount
+              COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status != 'cancelled' THEN total_amount ELSE 0 END), 0) AS totalSales,
+              COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status IN ('completed', 'picked_up') THEN total_amount ELSE 0 END), 0) AS completedSales,
+              COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status NOT IN ('completed', 'picked_up', 'cancelled') THEN total_amount ELSE 0 END), 0) AS pendingSales,
+              SUM(CASE WHEN payment_status = 'paid' AND status IN ('completed', 'picked_up') THEN 1 ELSE 0 END) AS completedOrderCount
             FROM orders
           `).first<Record<string, unknown>>();
-          const itemCount = await env.DB.prepare("SELECT COALESCE(SUM(quantity), 0) AS itemCount FROM order_items").first<{ itemCount: number }>();
-          const customerCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM users WHERE role IS NULL OR role != 'admin'").first<{ count: number }>();
+          const itemCount = await env.DB.prepare(`
+            SELECT COALESCE(SUM(oi.quantity), 0) AS itemCount
+            FROM order_items oi JOIN orders o ON o.id = oi.order_id
+            WHERE o.payment_status = 'paid' AND o.status != 'cancelled'
+          `).first<{ itemCount: number }>();
+          const productCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM products").first<{ count: number }>();
+          const customerCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM users WHERE role IS NULL OR role NOT IN ('admin', 'viewer', 'support', 'content_manager', 'order_manager', 'marketing_manager')").first<{ count: number }>();
           const customersWithOrders = await env.DB.prepare("SELECT COUNT(DISTINCT user_id) AS count FROM orders WHERE user_id IS NOT NULL").first<{ count: number }>();
           const pending = await env.DB.prepare("SELECT order_number, status, customer_name, created_at FROM orders WHERE status NOT IN ('completed', 'picked_up', 'cancelled') ORDER BY created_at DESC LIMIT 5").all<Record<string, unknown>>();
           return json(request, {
             summary: {
               totalSales: Number(totals?.totalSales || 0), itemCount: Number(itemCount?.itemCount || 0),
+              productCount: Number(productCount?.count || 0),
               completedSales: Number(totals?.completedSales || 0), pendingSales: Number(totals?.pendingSales || 0),
               completedOrderCount: Number(totals?.completedOrderCount || 0), orderCount: Number(totals?.orderCount || 0),
               customerCount: Number(customerCount?.count || 0), customersWithOrders: Number(customersWithOrders?.count || 0),
@@ -2862,8 +2923,8 @@ export default {
         if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
           return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
         }
-        const guestId = getGuestId(request);
-        return json(request, await cartSummary(env, guestId), 200, guestId);
+        const owner = await cartOwner(env, request);
+        return json(request, await cartSummary(env, owner.id), 200, owner.browserId);
       }
 
       if (url.pathname === "/api/cart/add" && request.method === "POST") {
@@ -2888,7 +2949,8 @@ export default {
         const variant = productVariant(storeProduct, requestedOptions);
         const selectedOptions = variant ? { ...(variant.flavorCount > 1 ? { flavors: variant.flavors } : (variant.flavor ? { flavor: variant.flavor } : {})), size: variant.size, temperature: variant.temperature, sugar: variant.sugar } : {};
         const selectedVariantKey = variantKey(variant);
-        const guestId = getGuestId(request);
+        const owner = await cartOwner(env, request);
+        const guestId = owner.id;
         const quantity = strictIntegerInput(body.qty, 1, 99, false);
         if (quantity === null) return json(request, { error: "商品數量格式無效。" }, 400);
         const added = await env.DB.prepare(`
@@ -2906,9 +2968,9 @@ export default {
             updated_at = CURRENT_TIMESTAMP
         `).bind(guestId, product.db_id, selectedVariantKey, JSON.stringify(selectedOptions), quantity).run();
         if (!added.meta.changes) {
-          return json(request, { error: `「${storeProduct.title}」庫存僅剩 ${storeProduct.quantity} 件，請調整數量。` }, 409, guestId);
+          return json(request, { error: `「${storeProduct.title}」庫存僅剩 ${storeProduct.quantity} 件，請調整數量。` }, 409, owner.browserId);
         }
-        return json(request, await cartSummary(env, guestId), 200, guestId);
+        return json(request, await cartSummary(env, guestId), 200, owner.browserId);
       }
 
       if (url.pathname === "/api/cart/item" && (request.method === "PATCH" || request.method === "DELETE")) {
@@ -2920,7 +2982,8 @@ export default {
         if (!lookup) return json(request, { error: "商品識別碼格式無效。" }, 400);
         const product = await findProduct(env, lookup);
         if (!product) return json(request, { error: "購物車商品不存在。" }, 404);
-        const guestId = getGuestId(request);
+        const owner = await cartOwner(env, request);
+        const guestId = owner.id;
         const separator = lookup.indexOf("::");
         const selectedVariantKey = separator >= 0 ? lookup.slice(separator + 2) : "";
         const quantity = strictIntegerInput(body.qty, 0, 99, request.method !== "DELETE");
@@ -2942,10 +3005,10 @@ export default {
               )
           `).bind(quantity, guestId, product.db_id, selectedVariantKey).run();
           if (!updated.meta.changes) {
-            return json(request, { error: `此商品庫存僅剩 ${Math.max(0, Number(product.stock || 0))} 件，請調整數量。` }, 409, guestId);
+            return json(request, { error: `此商品庫存僅剩 ${Math.max(0, Number(product.stock || 0))} 件，請調整數量。` }, 409, owner.browserId);
           }
         }
-        return json(request, await cartSummary(env, guestId), 200, guestId);
+        return json(request, await cartSummary(env, guestId), 200, owner.browserId);
       }
 
       if (url.pathname === "/api/cart/quote" && request.method === "POST") {
@@ -2953,18 +3016,19 @@ export default {
         if (!(await allowRateLimit(env, request, "cart", 180, 60))) {
           return noStoreJson(request, { error: "購物車操作次數過多，請稍後再試。" }, 429);
         }
-        const guestId = getGuestId(request);
+        const owner = await cartOwner(env, request);
+        const guestId = owner.id;
         const cart = await cartSummary(env, guestId);
         const stockIssue = cartStockIssue(cart);
-        if (stockIssue) return json(request, { error: `「${stockIssue.title}」庫存僅剩 ${stockIssue.stock} 件，請調整購物車數量。` }, 409, guestId);
+        if (stockIssue) return json(request, { error: `「${stockIssue.title}」庫存僅剩 ${stockIssue.stock} 件，請調整購物車數量。` }, 409, owner.browserId);
         const shippingMethod = strictTextFromBody(body, "shippingMethod", "pickup", 20, true);
-        if (!shippingMethod) return json(request, { error: "物流方式格式無效。" }, 400, guestId);
+        if (!shippingMethod) return json(request, { error: "物流方式格式無效。" }, 400, owner.browserId);
         if (!shippingMethod || !["pickup", "frozen"].includes(shippingMethod)) {
-          return json(request, { error: "目前僅提供門市自取或冷藏宅配。" }, 400, guestId);
+          return json(request, { error: "目前僅提供門市自取或冷藏宅配。" }, 400, owner.browserId);
         }
         const shippingFee = shippingMethod === "frozen" ? frozenShippingFee(cart.items) : 0;
         const coupon = await couponDiscount(env, body.couponCode, cart.subtotal);
-        if (coupon.error) return json(request, { error: coupon.error }, 400, guestId);
+        if (coupon.error) return json(request, { error: coupon.error }, 400, owner.browserId);
         return json(request, {
           ...cart,
           shippingMethod,
@@ -2972,7 +3036,7 @@ export default {
           discount: coupon.discount,
           coupon: coupon.coupon,
           total: Number((cart.subtotal + shippingFee - coupon.discount).toFixed(2)),
-        }, 200, guestId);
+        }, 200, owner.browserId);
       }
 
       if (url.pathname === "/api/register" && request.method === "POST") {
@@ -3213,7 +3277,7 @@ export default {
         const pagination = readPagination(url, 50);
         const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM orders WHERE user_id = ?1").bind(user.id).first<{ count: number }>();
         const result = await env.DB.prepare(`
-          SELECT order_number AS id, total_amount AS total, status, created_at AS createdAt,
+          SELECT order_number AS id, total_amount AS total, status, payment_status AS paymentStatus, created_at AS createdAt,
                  shipping_method AS shippingMethod, fulfillment_date AS fulfillmentDate,
                  tracking_number AS trackingNumber, shipping_address AS shippingAddress,
                  customer_note AS customerNote
@@ -3262,19 +3326,24 @@ export default {
 
       if (url.pathname === "/api/checkout" && request.method === "POST") {
         const body = await parseBody(request);
+        const paymentConfig = linePayConfig(env);
+        if (!paymentConfig.channelId || !paymentConfig.channelSecret) {
+          return noStoreJson(request, { error: "LINE Pay 目前尚未開通，請稍後再結帳或聯絡店家。" }, 503);
+        }
         if (!(await allowRateLimit(env, request, "checkout-ip", 30, 15 * 60))) {
           return noStoreJson(request, { error: "結帳請求次數過多，請稍後再試。" }, 429);
         }
-        const guestId = getGuestId(request);
         const sessionUser = await getSessionUser(env, request);
         if (!sessionUser) return json(request, { error: "請先登入會員，再完成結帳，訂單才會同步到會員後台。" }, 401);
+        const owner = await cartOwner(env, request, sessionUser);
+        const guestId = owner.id;
         if (!(await allowRateLimit(env, request, "checkout-user", 10, 15 * 60, `user:${sessionUser.id}`))) {
           return noStoreJson(request, { error: "結帳請求次數過多，請稍後再試。" }, 429);
         }
         const cart = await cartSummary(env, guestId);
         if (!cart.items.length) return json(request, { error: "購物車是空的。" }, 400);
         const stockIssue = cartStockIssue(cart);
-        if (stockIssue) return json(request, { error: `「${stockIssue.title}」庫存僅剩 ${stockIssue.stock} 件，請調整購物車數量。` }, 409, guestId);
+        if (stockIssue) return json(request, { error: `「${stockIssue.title}」庫存僅剩 ${stockIssue.stock} 件，請調整購物車數量。` }, 409, owner.browserId);
 
         const coupon = await couponDiscount(env, body.couponCode, cart.subtotal);
         if (coupon.error) return json(request, { error: coupon.error }, 400);
@@ -3373,7 +3442,7 @@ export default {
         }
         const checkoutResults = await env.DB.batch(checkoutStatements);
         if (!checkoutResults[0]?.meta.changes) {
-          return json(request, { error: "部分商品庫存已變動，請重新整理購物車後再結帳。" }, 409, guestId);
+          return json(request, { error: "部分商品庫存已變動，請重新整理購物車後再結帳。" }, 409, owner.browserId);
         }
 
         const order = await env.DB.prepare("SELECT id, order_number, total_amount, status, created_at FROM orders WHERE order_number = ?1").bind(orderNumber).first<Record<string, unknown>>();
@@ -3406,7 +3475,7 @@ export default {
         return json(request, {
           order: { ...order, id: orderNumber, total },
           email: { status: "pending", recipient: email },
-        }, 201, guestId);
+        }, 201, owner.browserId);
       }
 
       if (url.pathname === "/api/line-pay/request" && request.method === "POST") {
@@ -3427,8 +3496,13 @@ export default {
         `).bind(orderId, sessionUser.id).first<Record<string, unknown>>();
         if (!row) return json(request, { error: "找不到待付款訂單。" }, 404);
         if (row.stock_released_at || String(row.status || "") === "cancelled") return json(request, { error: "此訂單已取消並歸還庫存，請重新下單。" }, 409);
+        if (!["created", "pending", "pending_payment"].includes(String(row.status || ""))) {
+          return json(request, { error: "訂單已進入處理流程，請聯絡店家確認付款。" }, 409);
+        }
         if (String(row.payment_status || "") === "paid") return json(request, { error: "此訂單已完成付款。" }, 409);
-        if (String(row.payment_status || "") === "pending" && String(row.payment_url || "").trim()) {
+        const callbackExpiresAt = Date.parse(String(row.payment_callback_expires_at || ""));
+        if (String(row.payment_status || "") === "pending" && String(row.payment_url || "").trim()
+          && Number.isFinite(callbackExpiresAt) && callbackExpiresAt > Date.now()) {
           return json(request, { orderId, paymentUrl: String(row.payment_url) });
         }
         if (["requesting", "confirming"].includes(String(row.payment_status || ""))) {

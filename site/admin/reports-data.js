@@ -41,7 +41,15 @@
     return { ...first, products: [first.products || [], ...pages.map(page => page.products || [])].flat() };
   };
   const activeOrders = orders => (Array.isArray(orders) ? orders : [])
-    .filter(order => String(order.status || '').toLowerCase() !== 'cancelled');
+    .filter(order => order.paymentStatus === 'paid' && String(order.status || '').toLowerCase() !== 'cancelled');
+  const loadAllOrders = async () => {
+    const orders = [];
+    for (let page = 1; ; page += 1) {
+      const result = await api(`/api/admin/orders?page=${page}&pageSize=100`);
+      orders.push(...(result.orders || []));
+      if (page >= Math.max(1, Number(result.pagination?.totalPages || 1))) return orders;
+    }
+  };
   const orderProducts = (orders, products) => {
     const productsById = new Map((products || []).map(product => [String(product.id), product]));
     const productsByTitle = new Map((products || []).map(product => [normalizeTitle(product.title), product]));
@@ -145,9 +153,9 @@
     if (chart) chart.innerHTML = '<div class="report-state">正在載入銷售資料…</div>';
     if (list) list.innerHTML = '<div class="list-group-item p-3 text-secondary">正在載入熱銷商品…</div>';
     try {
-      const [productsResponse, ordersResponse] = await Promise.all([loadAllProducts(), api('/api/admin/orders?page=1&pageSize=100')]);
+      const [productsResponse, allOrders] = await Promise.all([loadAllProducts(), loadAllOrders()]);
       const products = productsResponse.products || [];
-      const orders = activeOrders(ordersResponse.orders);
+      const orders = activeOrders(allOrders);
       renderSalesChart(orders, showCurrentOnly);
       renderTopProducts(orders, products);
       if (status) status.textContent = `已同步 ${orders.length} 筆有效訂單`;

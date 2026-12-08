@@ -239,6 +239,14 @@
   ],
   "rewrites": [
     {
+      "source": "/product-item/:slug/",
+      "destination": "/product-item/_template/index.html"
+    },
+    {
+      "source": "/product-item/:slug",
+      "destination": "/product-item/_template/index.html"
+    },
+    {
       "source": "/latest-news/article/:path*/",
       "destination": "/latest-news/article/index.html"
     },
