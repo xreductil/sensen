@@ -256,6 +256,36 @@ describe("sensen-api Worker", () => {
     expect(cart.items[0]).toMatchObject({ productId: "cart-add-test-product", qty: 1 });
   });
 
+  it("keeps each mixed gift box pairing and its price in the cart", async () => {
+    const suffix = randomBytes(5).toString("hex");
+    const slug = `mixed-gift-test-${suffix}`;
+    const sizes = {
+      "蝴蝶酥5＋鐵觀音鳳梨酥5": 350,
+      "肉鬆餅5＋蝴蝶酥5": 525,
+      "奶油餅6＋鐵觀音鳳梨酥6": 408,
+    };
+    await env.DB.prepare(`
+      INSERT INTO products (name, slug, description, price, stock, is_active, metadata_json)
+      VALUES ('綜合禮盒測試', ?1, '測試', 350, 25, 1, ?2)
+    `).bind(slug, JSON.stringify({ originalPrice: 350, variants: { sizes, defaultSize: "蝴蝶酥5＋鐵觀音鳳梨酥5" } })).run();
+
+    for (const [index, [size, price]] of Object.entries(sizes).entries()) {
+      const response = await SELF.fetch("https://example.com/api/cart/add", {
+        method: "POST",
+        headers: {
+          origin: "https://sensen-three.vercel.app",
+          "content-type": "application/json",
+          cookie: `sensen_guest=mixed-gift-${suffix}-${index}`,
+        },
+        body: JSON.stringify({ productId: slug, qty: 1, options: { size } }),
+      });
+      expect(response.status).toBe(200);
+      const cart = await response.json() as { items: Array<{ priceValue: number; selectedOptions: { size: string } }> };
+      expect(cart.items[0].priceValue).toBe(price);
+      expect(cart.items[0].selectedOptions.size).toBe(size);
+    }
+  });
+
   it("enforces stock in the cart, reserves it at checkout, and restores it once on cancellation", async () => {
     const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
     const slug = `inventory-${suffix}`;

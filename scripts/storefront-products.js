@@ -256,7 +256,7 @@
     const name = String(product.title || '商品');
     const title = escapeHtml(name).replace(/[（(]季節限定[）)]/, '<br>（季節限定）');
     const amount = productDefaultPrice(product);
-    const price = amount > 0 ? `NT$${amount.toLocaleString('zh-TW')}` : '價格洽詢';
+    const price = amount > 0 ? `NT$${amount.toLocaleString('zh-TW')}${product.id === 'souvenir-mixed-gift-box' ? ' 起' : ''}` : '價格洽詢';
     const stock = Math.max(0, Number(product.quantity || 0));
     const isSoldOut = !available(product);
     const thumbnail = thumbnailSettings(product);

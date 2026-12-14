@@ -19,7 +19,7 @@ const WORDPRESS_EXPORT_FILES = [
   path.join(ROOT, "data", "wordpress", "WordPress.2026-08-09 (2).xml"),
 ];
 const MISSING_URLS_FILE = path.join(ROOT, ".firecrawl", "missing-urls.txt");
-const SITE_CSS_URL = "/assets/site.css?v=20261010-announcement-2";
+const SITE_CSS_URL = "/assets/site.css?v=20261215-mixed-gift";
 const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261009-thumbnail-responsive-1";
 const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261023-top-house-product-details-1";
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
@@ -826,6 +826,30 @@ function readAutomaticProductDetailRecords() {
 // snapshot. Keep lightweight route shells in the repository so their API-backed
 // detail pages do not return a Vercel 404 before the next catalog export.
 const DYNAMIC_PRODUCT_DETAIL_RECORDS = [
+  {
+    id: "souvenir-mixed-gift-box",
+    title: "綜合禮盒",
+    path: "/product-item/綜合禮盒",
+    image: "/images/palmiers-gift-box-2.jpg",
+    kind: "souvenir",
+    category: "伴手禮",
+    description: "七種雙拼搭配任選一款，提供 10 入與 12 入禮盒。圖片為包裝示意，實際內容依所選搭配為準。",
+    priceValue: 350,
+    size: "10入／12入",
+    variants: {
+      optionLabel: "搭配組合",
+      sizes: {
+        "蝴蝶酥5＋鐵觀音鳳梨酥5": 350,
+        "蝴蝶酥5＋土鳳梨酥5": 350,
+        "肉鬆餅5＋鐵觀音鳳梨酥5": 475,
+        "肉鬆餅5＋蝴蝶酥5": 525,
+        "法西斯5＋蝴蝶酥5": 425,
+        "法西斯5＋奶油餅5": 415,
+        "奶油餅6＋鐵觀音鳳梨酥6": 408,
+      },
+      defaultSize: "蝴蝶酥5＋鐵觀音鳳梨酥5",
+    },
+  },
   {
     id: "rose-salt-egg-yolk-gift",
     title: "玫瑰鹽蛋黃酥禮盒（9入）",
@@ -3095,8 +3119,22 @@ function storefrontProductPathMap({ includeTopHouseProducts = false } = {}) {
 }
 
 function syncAutomaticProductDetailSnapshots() {
-  // Product routes are kept as static shells already present in site/.
-  // Product content is loaded from D1 at request time.
+  // D1 supplies product content, while Vercel still needs a static route shell.
+  for (const record of DYNAMIC_PRODUCT_DETAIL_RECORDS) {
+    const filePath = htmlFileForLocalPath(record.path);
+    if (fs.existsSync(filePath)) continue;
+    ensureDir(filePath);
+    const kind = record.kind === "souvenir" ? "souvenir" : "cake";
+    const content = normalizeHeadingStructure(productDetailShell({ localPath: record.path, kind }), record.path);
+    fs.writeFileSync(filePath, layout({
+      title: `${record.title} – 森森點心坊`,
+      pathLabel: record.path,
+      content,
+      isSouvenirProduct: kind === "souvenir",
+      isCakeProduct: kind === "cake",
+      hasBrandedHero: true,
+    }));
+  }
 }
 
 function syncProductDetailTemplate() {

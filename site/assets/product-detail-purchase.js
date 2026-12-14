@@ -437,8 +437,9 @@
     const section = document.createElement('section');
     section.className = 'product-detail-purchase';
     section.setAttribute('aria-label', hasDirectCart ? '商品購買' : '訂購資訊');
+    const sizeLabel = String(product.variants?.optionLabel || '商品尺寸');
     const sizeMarkup = options.length > 1
-      ? `<div class="product-detail-size-options"><span class="product-detail-size-options-label">商品尺寸</span><div class="product-detail-size-options-list" role="group" aria-label="選擇商品尺寸">${options.map(([size, value]) => { const selected = size === selectedSize; return `<button class="product-detail-size-option${selected ? ' is-selected' : ''}" type="button" data-product-size="${escapeHtml(size)}" aria-pressed="${selected ? 'true' : 'false'}">${escapeHtml(size)}<span>${money(value)}</span></button>`; }).join('')}</div></div>`
+      ? `<div class="product-detail-size-options"><span class="product-detail-size-options-label">${escapeHtml(sizeLabel)}</span><div class="product-detail-size-options-list" role="group" aria-label="選擇${escapeHtml(sizeLabel)}">${options.map(([size, value]) => { const selected = size === selectedSize; return `<button class="product-detail-size-option${selected ? ' is-selected' : ''}" type="button" data-product-size="${escapeHtml(size)}" aria-pressed="${selected ? 'true' : 'false'}">${escapeHtml(size)}<span>${money(value)}</span></button>`; }).join('')}</div></div>`
       : '';
     const flavorMarkup = flavors.length
       ? `<fieldset class="product-detail-flavor-options"><legend>${flavorCount > 1 ? `口味選擇（任選${flavorCount}種）` : '口味選擇'}</legend><div class="product-detail-flavor-list" role="group" aria-label="選擇商品口味">${flavors.map(flavor => `<button class="product-detail-flavor-option${selectedFlavors.includes(flavor) ? ' is-selected' : ''}" type="button" data-product-flavor="${escapeHtml(flavor)}" aria-pressed="${selectedFlavors.includes(flavor) ? 'true' : 'false'}">${escapeHtml(flavor)}</button>`).join('')}</div></fieldset>`

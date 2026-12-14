@@ -2038,6 +2038,18 @@ body.site-search-open { overflow: hidden; }
   gap: 8px;
 }
 
+[data-product-id="souvenir-mixed-gift-box"] .product-detail-size-options-list {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+[data-product-id="souvenir-mixed-gift-box"] .product-detail-size-option {
+  flex-direction: row;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+}
+
 .product-detail-size-option {
   display: inline-flex;
   min-width: 92px;
