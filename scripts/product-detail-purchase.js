@@ -118,6 +118,15 @@
       .map(([flavor, image]) => [String(flavor || '').trim(), [...new Set(imageList(image))]])
       .filter(([flavor, images]) => flavor && images.length));
   };
+  const sizeImages = product => {
+    const variants = product.variants && typeof product.variants === 'object' ? product.variants : {};
+    const source = variants.sizeImages && typeof variants.sizeImages === 'object' && !Array.isArray(variants.sizeImages)
+      ? variants.sizeImages
+      : {};
+    return Object.fromEntries(Object.entries(source)
+      .map(([size, images]) => [String(size || '').trim(), [...new Set(imageList(images))]])
+      .filter(([size, images]) => size && images.length));
+  };
   const productOriginalPrice = product => Number(product.originalPrice || product.priceOriginal || topHouseOriginalPrices[product.id] || 0);
   const priceMarkup = (product, value, showSale = true) => {
     const amount = Number(value || 0);
@@ -396,8 +405,10 @@
     const options = sizeOptions(product);
     const flavors = flavorOptions(product);
     const imageOptions = flavorImages(product);
+    const sizeImageOptions = sizeImages(product);
     const flavorCount = Number(product.variants?.flavorCount || 0);
     let flavorHasBeenChanged = false;
+    let lastGallerySize = '';
     const configuredDefaultSize = String(product.variants?.defaultSize || '').trim();
     let selectedSize = options.some(([size]) => size === configuredDefaultSize) ? configuredDefaultSize : (options[0]?.[0] || '');
     let selectedFlavors = flavorCount > 1 ? [] : (flavors[0] ? [flavors[0]] : []);
@@ -488,11 +499,16 @@
         addButton.disabled = !available;
         addButton.textContent = available ? '加入購物車' : (stock <= 0 ? '已售罄' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應'));
       }
-      const selectedImages = selectedFlavors.flatMap(flavor => imageOptions[flavor] || []);
-      if (selectedImages.length && (flavorCount > 1 || flavorHasBeenChanged)) {
-        const images = [...new Set(selectedImages)];
+      const selectedSizeImages = sizeImageOptions[selectedSize] || [];
+      const selectedFlavorImages = selectedFlavors.flatMap(flavor => imageOptions[flavor] || []);
+      if (selectedSizeImages.length && lastGallerySize !== selectedSize) {
+        const images = [...new Set([...selectedSizeImages, ...imageList(product.images?.length ? product.images : product.img)])];
         renderGallery({ ...product, img: images[0], images });
-      } else {
+        lastGallerySize = selectedSize;
+      } else if (!selectedSizeImages.length && selectedFlavorImages.length && (flavorCount > 1 || flavorHasBeenChanged)) {
+        const images = [...new Set(selectedFlavorImages)];
+        renderGallery({ ...product, img: images[0], images });
+      } else if (!selectedSizeImages.length) {
         renderGallery(product);
       }
     };

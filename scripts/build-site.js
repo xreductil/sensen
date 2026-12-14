@@ -830,10 +830,10 @@ const DYNAMIC_PRODUCT_DETAIL_RECORDS = [
     id: "souvenir-mixed-gift-box",
     title: "綜合禮盒",
     path: "/product-item/綜合禮盒",
-    image: "/images/palmiers-gift-box-2.jpg",
+    image: "/images/S__304472079_0.jpg",
     kind: "souvenir",
     category: "伴手禮",
-    description: "七種雙拼搭配任選一款，提供 10 入與 12 入禮盒。圖片為包裝示意，實際內容依所選搭配為準。",
+    description: "七種雙拼搭配任選一款，提供 10 入與 12 入禮盒。",
     priceValue: 350,
     size: "10入／12入",
     variants: {
@@ -848,6 +848,15 @@ const DYNAMIC_PRODUCT_DETAIL_RECORDS = [
         "奶油餅6＋鐵觀音鳳梨酥6": 408,
       },
       defaultSize: "蝴蝶酥5＋鐵觀音鳳梨酥5",
+      sizeImages: {
+        "蝴蝶酥5＋鐵觀音鳳梨酥5": ["/images/S__304472079_0.jpg"],
+        "蝴蝶酥5＋土鳳梨酥5": ["/images/S__304472080_0.jpg"],
+        "肉鬆餅5＋鐵觀音鳳梨酥5": ["/images/S__304472087_0.jpg"],
+        "肉鬆餅5＋蝴蝶酥5": ["/images/S__304472083_0.jpg"],
+        "法西斯5＋蝴蝶酥5": ["/images/S__304472084_0.jpg"],
+        "法西斯5＋奶油餅5": ["/images/S__304472085_0.jpg"],
+        "奶油餅6＋鐵觀音鳳梨酥6": ["/images/S__304472086_0.jpg"],
+      },
     },
   },
   {
