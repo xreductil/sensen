@@ -210,6 +210,7 @@ type ProductRow = {
 // each product is saved from the admin editor.
 const TOP_HOUSE_ORIGINAL_PRICE_BY_ID: Record<string, number> = {
   "top-house-boston-classic": 520,
+  "top-house-boston-new": 600,
   "top-house-pa1-boston-gift": 635,
   "top-house-pa2-boston-gift": 690,
   "top-house-pa3-boston-gift": 685,

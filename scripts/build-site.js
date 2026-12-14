@@ -341,8 +341,8 @@ const BOSTON_PIE_PATH = "/頂家彌月/波士頓派系列";
 const COUNTRY_CHEESE_PATH = "/頂家彌月/香村乳酪禮盒";
 const COUNTRY_CHEESE_GIFTS = [
   ["country-cheese-l1.png", "L1", "6吋檸檬老奶奶x1、小檸檬x1、KT貓蛋糕x1、手工餅乾x1、草莓大理石x1", 660, "top-house-l1-country-cheese"],
-  ["country-cheese-l2.jpg", "L2", "6吋比利時巧克力x1、紫羅蘭x1、油飯8兩x1、紅蛋x2", 748, "top-house-l2-country-cheese"],
-  ["country-cheese-l3.png", "L3", "8吋烤布蕾x1、手工餅乾x1、熊大x1、小檸檬x1、油飯8兩x1、紅蛋x2", 620, "top-house-l3-country-cheese"],
+  ["country-cheese-l2.jpg", "L2", "6吋比利時巧克力x1、紫羅蘭x1、油飯8兩x1、紅蛋x2", 753, "top-house-l2-country-cheese"],
+  ["country-cheese-l3.png", "L3", "8吋烤布蕾x1、手工餅乾x1、熊大x1、小檸檬x1、油飯8兩x1、紅蛋x2", 625, "top-house-l3-country-cheese"],
 ];
 const COUNTRY_CHEESE_STYLES = [
   ["cheese.jpg", "波士頓派禮盒"],
@@ -388,7 +388,7 @@ const LONG_CAKE_NAPOLEON_PRODUCTS = [
 
 const TOP_HOUSE_CARD_DETAILS = new Map([
   ["top-house-boston-classic", { title: "波士頓派（經典口味）", description: "9吋波士頓鮮奶派", originalPrice: 520 }],
-  ["top-house-boston-new", { title: "波士頓鮮奶派", description: "" }],
+  ["top-house-boston-new", { title: "波士頓派（新品口味）", description: "P5 焦糖、P6 雙倍可可、P7 檸檬", originalPrice: 600 }],
   ["top-house-pa1-boston-gift", { title: "PA1 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、油飯8兩x1、紅蛋x2", originalPrice: 635 }],
   ["top-house-pa2-boston-gift", { title: "PA2 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、小檸檬x1、KT蛋糕x1、手工餅乾x1", originalPrice: 690 }],
   ["top-house-pa3-boston-gift", { title: "PA3 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、草莓大福x3", originalPrice: 685 }],
@@ -441,13 +441,23 @@ function formatProductPrice(value) {
   return amount > 0 ? `NT$${amount.toLocaleString("zh-TW")}` : "價格洽詢";
 }
 
+const TOP_HOUSE_UPDATED_SPECIAL_IDS = new Set([
+  "top-house-pa1-boston-gift", "top-house-pa2-boston-gift",
+  "top-house-c1-big-bear", "top-house-c3-big-bear", "top-house-c4-big-bear",
+  "top-house-l2-country-cheese", "top-house-l3-country-cheese",
+  "top-house-boston-classic", "top-house-boston-new",
+]);
+
 function topHouseProductCardMarkup([title, image, price, id], className = "", description = "", withPurchase = false) {
   const href = topHouseProductPath(id);
   const details = TOP_HOUSE_CARD_DETAILS.get(id) || {};
   const displayTitle = details.title || title;
   const displayDescription = details.description || description;
   const originalPrice = Number(details.originalPrice || price);
-  const priceMarkup = `<span class="cake-product-price top-house-product-price">${escapeHtml(formatProductPrice(originalPrice))}</span>`;
+  const priceLabel = TOP_HOUSE_UPDATED_SPECIAL_IDS.has(id) && originalPrice > Number(price)
+    ? `原價 ${formatProductPrice(originalPrice)}｜滿30盒特價 ${formatProductPrice(price)}`
+    : formatProductPrice(originalPrice);
+  const priceMarkup = `<span class="cake-product-price top-house-product-price">${escapeHtml(priceLabel)}</span>`;
   const descriptionMarkup = displayDescription ? `<span class="cake-product-description top-house-product-description">${escapeHtml(displayDescription)}</span>` : "";
   const purchaseMarkup = withPurchase ? topHousePurchaseMarkup(id) : "";
   return `<article class="cake-product-card top-house-product-card${className ? ` ${className}` : ""}" hidden>
@@ -542,8 +552,11 @@ function pairingContent() {
       <h3>${escapeHtml(title)}</h3>
       <span class="pairing-rule" aria-hidden="true"></span>
     </article>`).join("");
-  const bostonCard = topHouseProductCardMarkup(["波士頓鮮奶派", "poston-cream-pie-1.png", 260, "top-house-boston-new"], "pairing-product pairing-boston");
-  const productCards = [bostonCard, ...PAIRING_PRODUCTS.map(([title, image, note, price, id]) => topHouseProductCardMarkup([title, image, price, id], note ? "pairing-product has-note" : "pairing-product"))].join("");
+  const bostonCards = [
+    topHouseProductCardMarkup(["波士頓派（經典口味）", "poston-cream-pie-1.png", 260, "top-house-boston-classic"], "pairing-product pairing-boston"),
+    topHouseProductCardMarkup(["波士頓派（新品口味）", "poston-cream-pie-1.png", 300, "top-house-boston-new"], "pairing-product pairing-boston"),
+  ];
+  const productCards = [...bostonCards, ...PAIRING_PRODUCTS.map(([title, image, note, price, id]) => topHouseProductCardMarkup([title, image, price, id], note ? "pairing-product has-note" : "pairing-product"))].join("");
   return `<section class="pairing-page">
     <section class="pairing-hero" aria-labelledby="pairing-title">
       <h1 id="pairing-title">搭配單品</h1>
@@ -2471,7 +2484,7 @@ function inquiryScript() {
 }
 
 const BOSTON_GIFTS = [
-  ["boston-pa1.jpg", "PA1", "9吋波士頓派×1、油飯8兩×1、紅蛋×2", 375, "top-house-pa1-boston-gift"],
+  ["boston-pa1.jpg", "PA1", "9吋波士頓派×1、油飯8兩×1、紅蛋×2", 380, "top-house-pa1-boston-gift"],
   ["boston-pa2.jpg", "PA2", "9吋波士頓派×1、小檸檬×1、KT蛋糕×1、手工餅乾×1", 430, "top-house-pa2-boston-gift"],
   ["boston-pa3.png", "PA3", "9吋波士頓派×1、草莓大福×3", 425, "top-house-pa3-boston-gift"],
   ["boston-pa4.png", "PA4", "9吋波士頓派×1、草莓大理石×1", 458, "top-house-pa4-boston-gift"],
@@ -2479,14 +2492,14 @@ const BOSTON_GIFTS = [
 
 
 const BIG_BEAR_GIFTS = [
-  ["c1.png", "C1", "草莓大理石x1、經典巧克力x1、油飯8兩x1、紅蛋x2", 511, "top-house-c1-big-bear"],
+  ["c1.png", "C1", "草莓大理石x1、經典巧克力x1、油飯8兩x1、紅蛋x2", 516, "top-house-c1-big-bear"],
   ["c2.png", "C2", "草莓大理石x1、鈕釦牛軋餅x1、珍珠脆糖小泡芙x1、達克瓦茲x3", 508, "top-house-c2-big-bear"],
-  ["c7.png", "C3", "9吋烤布蕾x1、油飯8兩x1、紅蛋x2", 495, "top-house-c3-big-bear"],
+  ["c7.png", "C3", "9吋烤布蕾x1、油飯8兩x1、紅蛋x2", 500, "top-house-c3-big-bear"],
   ["b1-copy.png", "B1", "草莓大理石x1、經典巧克力x1", 396, "top-house-b1-little-bear"],
   ["b2.png", "B2", "草莓大理石x1、小檸檬x1、KT貓蛋糕x1、手工餅干x2", 368, "top-house-b2-little-bear"],
   ["b3.png", "B3", "草莓大理石x1、油飯8兩x1、紅蛋x2", 313, "top-house-b3-little-bear"],
   ["b4.png", "B4", "草莓大理石x1、小檸檬x1、KT貓蛋糕x1、手工餅干x1、紅蛋x2", 353, "top-house-b4-little-bear"],
-  ["c8.png", "C4", "6吋輕乳酪蛋糕x1、油飯8兩x1、紅蛋x2", 470, "top-house-c4-big-bear"],
+  ["c8.png", "C4", "6吋輕乳酪蛋糕x1、油飯8兩x1、紅蛋x2", 475, "top-house-c4-big-bear"],
 ];
 const BIG_BEAR_STYLES = [["cheese.jpg", "波士頓派禮盒"], ["single-piece.jpg", "單條禮盒"], ["little-bear.jpg", "小熊禮盒"], ["big-bear.jpg", "大熊禮盒"]];
 
@@ -2495,7 +2508,7 @@ const BIG_BEAR_STYLES = [["cheese.jpg", "波士頓派禮盒"], ["single-piece.jp
 // card/detail route behavior as online-store products.
 const TOP_HOUSE_PRODUCT_RECORDS = [
   ["波士頓派（經典口味）", "poston-cream-pie-1.png", 260, "top-house-boston-classic"],
-  ["波士頓鮮奶派", "poston-cream-pie-1.png", 260, "top-house-boston-new"],
+  ["波士頓派（新品口味）", "poston-cream-pie-1.png", 300, "top-house-boston-new"],
   ...BOSTON_GIFTS.map(([image, title, description, price, id]) => [title, image, price, id]),
   ...BIG_BEAR_GIFTS.map(([image, title, description, price, id]) => [title, image, price, id]),
   ...COUNTRY_CHEESE_GIFTS.map(([image, title, description, price, id]) => [title, image, price, id]),
