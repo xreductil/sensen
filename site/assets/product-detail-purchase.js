@@ -514,8 +514,10 @@
       const selectedSizeImages = sizeImageOptions[selectedSize] || [];
       const selectedFlavorImages = selectedFlavors.flatMap(flavor => imageOptions[flavor] || []);
       if (selectedSizeImages.length && lastGallerySize !== selectedSize) {
-        const images = [...new Set([...selectedSizeImages, ...imageList(product.images?.length ? product.images : product.img)])];
-        renderGallery({ ...product, img: images[0], images });
+        // A selected pairing owns its gallery. Mixing in the full product
+        // gallery lets customers browse photos of different pairings.
+        const images = [...new Set(selectedSizeImages)];
+        renderGallery({ ...product, title: `${product.title}（${selectedSize}）`, img: images[0], images });
         lastGallerySize = selectedSize;
       } else if (!selectedSizeImages.length && selectedFlavorImages.length && (flavorCount > 1 || flavorHasBeenChanged)) {
         const images = [...new Set(selectedFlavorImages)];
