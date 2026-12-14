@@ -628,7 +628,7 @@ const EMERALD_LYSK_PATH = "/product-item/綠寶石萊思克季節限定-1870";
 const BEAN_TART_PATH = "/product-item/豆塔禮盒";
 const TASTE_APPLY_PATH = "/頂家彌月/taste_apply";
 const FROZEN_BREAD_PATH = "/產品介紹/冷凍麵包";
-const TEA_PARTY_MENU_URL = "https://drive.google.com/file/d/1jnpC9z_6F_sbyKZ2E7fHbJtQWwcqwIUS/view?usp=sharing";
+const TEA_PARTY_MENU_URL = "https://drive.google.com/file/d/1er1p47aIpdFC6D4mAxSWVVTx3-xdV8R9/view?usp=drive_link";
 const TEA_PARTY_MENU_ASSETS = [
   ["S__298065927.jpg", "tea-party-menu-bread.jpg"],
   ["S__298065928.jpg", "tea-party-menu-desserts-drinks.jpg"],
