@@ -245,6 +245,21 @@
     if (product?.cat === '伴手禮' && isDefault) return { desktop: -8, mobile: -8 };
     return { desktop: 0, mobile: 0 };
   };
+  const applyThumbnailStyle = (card, product) => {
+    const thumbnail = thumbnailSettings(product);
+    const legacyOffset = thumbnailLegacyOffset(product, thumbnail);
+    const values = {
+      '--product-thumbnail-x': `${thumbnail.desktop.offsetX}px`,
+      '--product-thumbnail-y': `${thumbnail.desktop.offsetY}px`,
+      '--product-thumbnail-scale': String(thumbnail.desktop.scale / 100),
+      '--product-thumbnail-x-mobile': `${thumbnail.mobile.offsetX}px`,
+      '--product-thumbnail-y-mobile': `${thumbnail.mobile.offsetY}px`,
+      '--product-thumbnail-scale-mobile': String(thumbnail.mobile.scale / 100),
+      '--product-thumbnail-legacy-y': `${legacyOffset.desktop}px`,
+      '--product-thumbnail-legacy-y-mobile': `${legacyOffset.mobile}px`,
+    };
+    Object.entries(values).forEach(([name, value]) => card.style.setProperty(name, value));
+  };
   const available = product => product.published !== false && Number(product.priceValue || 0) > 0 && Number(product.quantity ?? 1) > 0;
 
   const productLink = (product, className, body) => {
@@ -260,8 +275,6 @@
     const stock = Math.max(0, Number(product.quantity || 0));
     const isSoldOut = !available(product);
     const thumbnail = thumbnailSettings(product);
-    const legacyOffset = thumbnailLegacyOffset(product, thumbnail);
-    const thumbnailStyle = `--product-thumbnail-x:${thumbnail.desktop.offsetX}px;--product-thumbnail-y:${thumbnail.desktop.offsetY}px;--product-thumbnail-scale:${thumbnail.desktop.scale / 100};--product-thumbnail-x-mobile:${thumbnail.mobile.offsetX}px;--product-thumbnail-y-mobile:${thumbnail.mobile.offsetY}px;--product-thumbnail-scale-mobile:${thumbnail.mobile.scale / 100};--product-thumbnail-legacy-y:${legacyOffset.desktop}px;--product-thumbnail-legacy-y-mobile:${legacyOffset.mobile}px;`;
     const adjustableClass = ['desktop', 'mobile'].some(device => thumbnail[device].offsetX !== 0 || thumbnail[device].offsetY !== 0 || thumbnail[device].scale !== 100)
       ? ' product-thumbnail-adjustable'
       : '';
@@ -271,7 +284,7 @@
       ? ' product-thumbnail-reference'
       : liftedThumbnailProductIds.has(product.id) ? ' product-thumbnail-lifted' : '';
     const desktopStaticClass = product.id === 'new-birthday-cake-image-03' ? ' product-thumbnail-static-desktop' : '';
-    return `<article class="${articleClass}${thumbnailClass}${desktopStaticClass}${adjustableClass} product-thumbnail-managed${badge ? ' product-intro-featured-card' : ''}${isSoldOut ? ' is-sold-out' : ''}" style="${thumbnailStyle}">${badge ? `<span class="product-intro-featured-badge">${escapeHtml(badge)}</span>` : ''}${isSoldOut ? '<span class="product-stock-badge">已售罄</span>' : ''}<div>${productLink(product, 'cake-product-card-link', body)}</div><div class="cake-product-meta">${productLink(product, 'cake-product-title-link', meta)}</div></article>`;
+    return `<article class="${articleClass}${thumbnailClass}${desktopStaticClass}${adjustableClass} product-thumbnail-managed${badge ? ' product-intro-featured-card' : ''}${isSoldOut ? ' is-sold-out' : ''}" data-product-thumbnail-id="${escapeHtml(product.id)}">${badge ? `<span class="product-intro-featured-badge">${escapeHtml(badge)}</span>` : ''}${isSoldOut ? '<span class="product-stock-badge">已售罄</span>' : ''}<div>${productLink(product, 'cake-product-card-link', body)}</div><div class="cake-product-meta">${productLink(product, 'cake-product-title-link', meta)}</div></article>`;
   };
 
   const productIntroCard = (product, badge = '') => storefrontProductCard(product, { articleClass: 'product-intro-card cake-product-card', badge });
@@ -420,6 +433,11 @@
       } else {
         renderSouvenirs(products);
       }
+      const productsById = new Map(products.map(product => [String(product.id), product]));
+      content.querySelectorAll('[data-product-thumbnail-id]').forEach(card => {
+        const product = productsById.get(card.dataset.productThumbnailId);
+        if (product) applyThumbnailStyle(card, product);
+      });
       status.hidden = true;
       bindInteractions();
     } catch (error) {

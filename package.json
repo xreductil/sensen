@@ -12,7 +12,7 @@
     "rename-images": "node scripts/rename-images.js",
     "convert-webp": "node scripts/convert-images-to-webp.js",
     "upload-assets": "npm --prefix sensen-api run upload-assets",
-    "test": "node --check index.js && node --check crawl.js && node --check frontend/server.js && node --check scripts/dev.js && node --check scripts/build-site.js && node --check sensen-backend/server.js"
+    "test": "node --check index.js && node --check crawl.js && node --check frontend/server.js && node --check scripts/dev.js && node --check scripts/build-site.js && node --check sensen-backend/server.js && node --test scripts/tests/*.test.cjs"
   },
   "dependencies": {
     "nodemailer": "^10.6.1",

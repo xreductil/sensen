@@ -196,11 +196,19 @@
     'new-souvenir-image-08',
     'new-souvenir-image-11'
   ]);
-  const thumbnailStyle = (settings, product) => {
+  const applyThumbnailStyle = (card, settings, product) => {
     const legacyOffset = legacyRelativeThumbnailProductIds.has(product?.id)
       ? -120
       : 0;
-    return `--product-thumbnail-x:${settings.desktop.offsetX}px;--product-thumbnail-y:${settings.desktop.offsetY + legacyOffset}px;--product-thumbnail-scale:${settings.desktop.scale / 100};--product-thumbnail-x-mobile:${settings.mobile.offsetX}px;--product-thumbnail-y-mobile:${settings.mobile.offsetY + legacyOffset}px;--product-thumbnail-scale-mobile:${settings.mobile.scale / 100};`;
+    const values = {
+      '--product-thumbnail-x': `${settings.desktop.offsetX}px`,
+      '--product-thumbnail-y': `${settings.desktop.offsetY + legacyOffset}px`,
+      '--product-thumbnail-scale': String(settings.desktop.scale / 100),
+      '--product-thumbnail-x-mobile': `${settings.mobile.offsetX}px`,
+      '--product-thumbnail-y-mobile': `${settings.mobile.offsetY + legacyOffset}px`,
+      '--product-thumbnail-scale-mobile': String(settings.mobile.scale / 100),
+    };
+    Object.entries(values).forEach(([name, value]) => card.style.setProperty(name, value));
   };
 
   let orderInfoModal;
@@ -377,8 +385,12 @@
       const adjustableClass = thumbnail.offsetX !== 0 || thumbnail.offsetY !== 0 || thumbnail.scale !== 100
         ? ' product-thumbnail-adjustable'
         : '';
-      return `<article class="emerald-related-card product-thumbnail-managed${adjustableClass}" style="${thumbnailStyle(thumbnail, item)}"><a href="${escapeHtml(href)}"><div class="emerald-related-image"><img src="${escapeHtml(image)}" alt="${escapeHtml(displayTitle)}" loading="lazy"></div><span>${escapeHtml(formatDate(item.createdAt))}</span><h3>${escapeHtml(displayTitle)}</h3><b aria-hidden="true">▪▪&nbsp; 更多</b></a></article>`;
+      return `<article class="emerald-related-card product-thumbnail-managed${adjustableClass}"><a href="${escapeHtml(href)}"><div class="emerald-related-image"><img src="${escapeHtml(image)}" alt="${escapeHtml(displayTitle)}" loading="lazy"></div><span>${escapeHtml(formatDate(item.createdAt))}</span><h3>${escapeHtml(displayTitle)}</h3><b aria-hidden="true">▪▪&nbsp; 更多</b></a></article>`;
     }).join('');
+    track.querySelectorAll('.emerald-related-card').forEach((card, index) => {
+      const item = candidates[index];
+      if (item) applyThumbnailStyle(card, thumbnailSettings(item), item);
+    });
   };
 
   const bindRelatedControls = () => {

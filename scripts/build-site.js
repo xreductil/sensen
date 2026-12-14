@@ -20,8 +20,8 @@ const WORDPRESS_EXPORT_FILES = [
 ];
 const MISSING_URLS_FILE = path.join(ROOT, ".firecrawl", "missing-urls.txt");
 const SITE_CSS_URL = "/assets/site.css?v=20261215-mixed-gift";
-const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261009-thumbnail-responsive-1";
-const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261023-top-house-product-details-1";
+const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-thumbnail-csp-1";
+const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-thumbnail-csp-1";
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
 const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261028-member-autosave-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
