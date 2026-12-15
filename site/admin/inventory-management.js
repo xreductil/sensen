@@ -95,12 +95,35 @@
     const files = [...(form.elements.imageFiles?.files || [])];
     const pendingUrls = files.map(file => URL.createObjectURL(file));
     form._pendingImagePreviewUrls = pendingUrls;
-    preview.innerHTML = existingImages.map((src, index) => `<figure class="mb-0 position-relative text-center"><img src="${escapeHtml(src)}" alt="商品圖片 ${index + 1}" class="img-thumbnail" style="width:120px;height:96px;object-fit:contain;"><button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0" data-remove-product-image="${index}" aria-label="移除第 ${index + 1} 張圖片">×</button><figcaption class="small text-secondary">已儲存${index === 0 ? '（主圖）' : ''}</figcaption></figure>`).join('') + files.map((file, index) => `<figure class="mb-0 text-center"><img src="${pendingUrls[index]}" alt="${escapeHtml(file.name)}" class="img-thumbnail" style="width:120px;height:96px;object-fit:contain;"><figcaption class="small text-secondary text-truncate" style="max-width:120px;">待上傳</figcaption></figure>`).join('');
+    const pendingPrimaryIndex = Number.isInteger(form._pendingPrimaryImageIndex) ? form._pendingPrimaryImageIndex : -1;
+    const pendingPrimarySelected = pendingPrimaryIndex >= 0 && pendingPrimaryIndex < files.length;
+    preview.innerHTML = existingImages.map((src, index) => `<figure class="mb-0 position-relative text-center"><img src="${escapeHtml(src)}" alt="商品圖片 ${index + 1}" class="img-thumbnail" style="width:120px;height:96px;object-fit:contain;"><button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0" data-remove-product-image="${index}" aria-label="移除第 ${index + 1} 張圖片">×</button><figcaption class="small text-secondary">已儲存${index === 0 ? (pendingPrimarySelected ? '（儲存後替換品卡縮圖）' : '（品卡縮圖）') : ''}</figcaption>${index === 0 ? '' : `<button type="button" class="btn btn-sm btn-outline-primary mt-1" data-set-product-thumbnail="${index}">設為品卡縮圖</button>`}</figure>`).join('') + files.map((file, index) => { const selected = index === pendingPrimaryIndex; return `<figure class="mb-0 text-center"><img src="${pendingUrls[index]}" alt="${escapeHtml(file.name)}" class="img-thumbnail" style="width:120px;height:96px;object-fit:contain;"><figcaption class="small text-secondary text-truncate" style="max-width:120px;">待上傳${selected ? '（將設為品卡縮圖）' : ''}</figcaption><button type="button" class="btn btn-sm ${selected ? 'btn-primary' : 'btn-outline-primary'} mt-1" data-set-pending-thumbnail="${index}" aria-pressed="${selected ? 'true' : 'false'}">${selected ? '已選為品卡縮圖' : '設為品卡縮圖'}</button></figure>`; }).join('');
     preview.querySelectorAll('[data-remove-product-image]').forEach(button => button.addEventListener('click', () => {
       form._editingImages.splice(Number(button.dataset.removeProductImage), 1);
       form.elements.img.value = form._editingImages[0] || '';
+      form.elements.img.dispatchEvent(new Event('input', { bubbles: true }));
       renderImagePreview(form);
     }));
+    preview.querySelectorAll('[data-set-product-thumbnail]').forEach(button => button.addEventListener('click', () => {
+      const index = Number(button.dataset.setProductThumbnail);
+      const [selectedImage] = form._editingImages.splice(index, 1);
+      if (!selectedImage) return;
+      form._editingImages.unshift(selectedImage);
+      form._pendingPrimaryImageIndex = null;
+      form.elements.img.value = selectedImage;
+      form.elements.img.dispatchEvent(new Event('input', { bubbles: true }));
+      renderImagePreview(form);
+    }));
+    preview.querySelectorAll('[data-set-pending-thumbnail]').forEach(button => button.addEventListener('click', () => {
+      form._pendingPrimaryImageIndex = Number(button.dataset.setPendingThumbnail);
+      renderImagePreview(form);
+    }));
+    const thumbnailPreviewSource = pendingPrimarySelected
+      ? pendingUrls[pendingPrimaryIndex]
+      : thumbnailImagePath(form.elements.img.value);
+    const thumbnailEditor = form.querySelector('[data-inventory-thumbnail-editor]');
+    thumbnailEditor?.querySelectorAll('[data-thumbnail-preview-image]').forEach(image => { image.src = thumbnailPreviewSource; });
+    thumbnailEditor?._updateThumbnailPreview?.();
   }
 
   function addCategory(select) {
@@ -436,6 +459,7 @@
     const dietaryInput = ensureDietaryEditor();
     const flavorEditor = ensureFlavorEditor();
     form.reset();
+    form._pendingPrimaryImageIndex = null;
     const priceOptions = ensurePriceOptionsEditor();
     if (priceOptions) priceOptions.innerHTML = '';
     $('#inventory-dialog-title').textContent = product ? '編輯商品' : '新增商品';
@@ -496,7 +520,11 @@
   ensureThumbnailEditor();
   ensureDietaryEditor();
   ensureFlavorEditor();
-  $('#inventory-product-form').elements.imageFiles?.addEventListener('change', () => renderImagePreview($('#inventory-product-form')));
+  $('#inventory-product-form').elements.imageFiles?.addEventListener('change', () => {
+    const form = $('#inventory-product-form');
+    form._pendingPrimaryImageIndex = null;
+    renderImagePreview(form);
+  });
   $('#inventory-product-form').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -549,7 +577,13 @@
       if (data.img && data.img !== images[0]) images = [normalizeImagePath(data.img), ...images.filter(image => image !== normalizeImagePath(data.img))];
       if (files.length) {
         message.textContent = `正在上傳 ${files.length} 張商品圖片…`;
-        images = [...images, ...(await uploadProductImages(files))];
+        const uploaded = await uploadProductImages(files);
+        images = [...images, ...uploaded];
+        const pendingPrimaryIndex = Number.isInteger(form._pendingPrimaryImageIndex) ? form._pendingPrimaryImageIndex : -1;
+        if (pendingPrimaryIndex >= 0 && pendingPrimaryIndex < uploaded.length) {
+          const selectedImage = uploaded[pendingPrimaryIndex];
+          images = [selectedImage, ...images.filter(image => image !== selectedImage)];
+        }
       }
       if (!images.length) throw new Error('請至少提供一張商品圖片。');
       data.img = images[0];
