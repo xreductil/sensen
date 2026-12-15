@@ -247,6 +247,15 @@ const TOP_HOUSE_ORIGINAL_PRICE_BY_ID: Record<string, number> = {
   "top-house-a12-osmanthus-oolong": 580,
 };
 
+const BOSTON_GIFT_PRODUCT_IDS = new Set([
+  "top-house-pa1-boston-gift",
+  "top-house-pa2-boston-gift",
+  "top-house-pa3-boston-gift",
+  "top-house-pa4-boston-gift",
+]);
+const BOSTON_GIFT_FLAVORS = ["P2 草莓", "P3 藍莓", "P4 香草", "P5 焦糖", "P6 雙倍可可", "P7 檸檬"];
+const BOSTON_GIFT_NEW_FLAVORS = new Set(["P5 焦糖", "P6 雙倍可可", "P7 檸檬"]);
+
 type StoreProduct = {
   id: string;
   title: string;
@@ -1445,6 +1454,9 @@ const productFromRow = (row: ProductRow): StoreProduct => {
   const variants = metadata.variants && typeof metadata.variants === "object" && !Array.isArray(metadata.variants)
     ? metadata.variants as Record<string, unknown>
     : {};
+  const productVariants = BOSTON_GIFT_PRODUCT_IDS.has(row.slug)
+    ? { ...variants, flavors: BOSTON_GIFT_FLAVORS, flavorCount: 1 }
+    : variants;
   const priceTypes = variants.priceTypes && typeof variants.priceTypes === "object" && !Array.isArray(variants.priceTypes)
     ? variants.priceTypes as Record<string, unknown>
     : {};
@@ -1483,8 +1495,8 @@ const productFromRow = (row: ProductRow): StoreProduct => {
     emphasis: String(metadata.emphasis || ""),
     note: String(metadata.note || ""),
     variants: {
-      ...variants,
-      sizes: Object.keys((variants.sizes || {}) as Record<string, unknown>).length ? variants.sizes : priceOptions,
+      ...productVariants,
+      sizes: Object.keys((productVariants.sizes || {}) as Record<string, unknown>).length ? productVariants.sizes : priceOptions,
     },
     createdAt: String(row.created_at || ""),
     likes: Math.max(0, Number(metadata.likes || 0)),
@@ -1535,14 +1547,15 @@ const productSizeOptions = (product: StoreProduct) => {
 const productVariant = (product: StoreProduct, options: Record<string, unknown> = {}) => {
   const sizes = productSizeOptions(product);
   const labels = Object.keys(sizes);
-  if (!labels.length) return null;
   const variants = product.variants && typeof product.variants === "object" ? product.variants : {};
+  const hasFlavors = Array.isArray(variants.flavors) && variants.flavors.length > 0;
+  if (!labels.length && !hasFlavors) return null;
   const configuredDefaultSize = String(variants.defaultSize || "").trim();
   const size = labels.includes(String(options.size || ""))
     ? String(options.size)
     : labels.includes(configuredDefaultSize)
       ? configuredDefaultSize
-      : labels[0];
+      : labels[0] || "";
   const temperatures = Array.isArray(variants.temperatures) && variants.temperatures.length
     ? variants.temperatures.map(value => String(value).trim()).filter(Boolean)
     : ["冷"];
@@ -1596,12 +1609,18 @@ const productPriceForQuantity = (product: StoreProduct, quantity: number, varian
   const currentQuantity = Math.max(1, Number(quantity || 1));
   const saleQuantityThreshold = product.id === "top-house-boston-classic" ? 35 : 30;
   const useSalePrice = hasTieredPrice && currentQuantity >= saleQuantityThreshold;
+  const hasBostonGiftNewFlavor = BOSTON_GIFT_PRODUCT_IDS.has(product.id)
+    && BOSTON_GIFT_NEW_FLAVORS.has(variant?.flavor || "");
+  const originalSurcharge = hasBostonGiftNewFlavor ? 80 : 0;
+  const saleSurcharge = hasBostonGiftNewFlavor ? 40 : 0;
+  const tieredOriginalPrice = originalPrice + originalSurcharge;
+  const tieredSalePrice = salePrice + saleSurcharge;
   const priceValue = hasTieredPrice
-    ? (useSalePrice ? salePrice : originalPrice)
-    : Number(basePrice || salePrice || originalPrice) || 0;
+    ? (useSalePrice ? tieredSalePrice : tieredOriginalPrice)
+    : (Number(basePrice || salePrice || originalPrice) || 0) + (useSalePrice ? saleSurcharge : originalSurcharge);
   return {
-    originalPrice: hasTieredPrice ? originalPrice : priceValue,
-    salePrice: hasTieredPrice ? salePrice : priceValue,
+    originalPrice: hasTieredPrice ? tieredOriginalPrice : priceValue,
+    salePrice: hasTieredPrice ? tieredSalePrice : priceValue,
     priceValue,
     priceMode: useSalePrice ? "特價" : hasTieredPrice ? "原價" : "不指定",
   };

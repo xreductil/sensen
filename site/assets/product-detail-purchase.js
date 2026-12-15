@@ -54,6 +54,11 @@
     'top-house-a11-japanese-layer': 580,
     'top-house-a12-osmanthus-oolong': 580
   };
+  const bostonGiftProductIds = new Set([
+    'top-house-pa1-boston-gift', 'top-house-pa2-boston-gift',
+    'top-house-pa3-boston-gift', 'top-house-pa4-boston-gift'
+  ]);
+  const bostonGiftNewFlavors = new Set(['P5 焦糖', 'P6 雙倍可可', 'P7 檸檬']);
   const topHouseCardTitles = {
     'top-house-boston-classic': '波士頓派',
     'top-house-pa1-boston-gift': 'PA1 波士頓派禮盒',
@@ -427,22 +432,26 @@
       ? product.variants.priceTypes
       : {};
     const isTopHouseDetail = productPage.classList.contains('top-house-product-page') || productPage.dataset.productId?.startsWith('top-house-');
+    const isBostonGift = bostonGiftProductIds.has(product.id);
+    const hasBostonGiftNewFlavor = () => isBostonGift && bostonGiftNewFlavors.has(selectedFlavor());
     const flavorPrices = product.variants?.flavorPrices && typeof product.variants.flavorPrices === 'object' && !Array.isArray(product.variants.flavorPrices)
       ? product.variants.flavorPrices
       : {};
     const flavorOriginalPrices = product.variants?.flavorOriginalPrices && typeof product.variants.flavorOriginalPrices === 'object' && !Array.isArray(product.variants.flavorOriginalPrices)
       ? product.variants.flavorOriginalPrices
       : {};
-    const selectedOriginalPrice = () => Number(flavorOriginalPrices[selectedFlavor()] || productOriginalPrice(product));
+    const selectedOriginalPrice = () => Number(flavorOriginalPrices[selectedFlavor()] || productOriginalPrice(product))
+      + (hasBostonGiftNewFlavor() ? 80 : 0);
     const selectedPrice = () => {
       const flavorKey = selectedFlavor();
       const flavorPrice = Number(flavorPrices[flavorKey] ?? (selectedFlavors.length === 1 ? flavorPrices[selectedFlavors[0]] : NaN));
-      return Number.isFinite(flavorPrice) && flavorPrice > 0
+      const basePrice = Number.isFinite(flavorPrice) && flavorPrice > 0
         ? flavorPrice
         : Number(options.find(([size]) => size === selectedSize)?.[1]
           || (isTopHouseDetail ? priceTypes['特價'] : undefined)
           || product.priceValue
           || 0);
+      return basePrice > 0 ? basePrice + (hasBostonGiftNewFlavor() ? 40 : 0) : 0;
     };
     const hasSalePrice = () => isTopHouseDetail && selectedOriginalPrice() > selectedPrice() && selectedPrice() > 0;
     let showSale = !isTopHouseDetail;
@@ -468,7 +477,7 @@
       ? `<div class="product-detail-size-options"><span class="product-detail-size-options-label">${escapeHtml(sizeLabel)}</span><div class="product-detail-size-options-list" role="group" aria-label="選擇${escapeHtml(sizeLabel)}">${options.map(([size, value]) => { const selected = size === selectedSize; return `<button class="product-detail-size-option${selected ? ' is-selected' : ''}" type="button" data-product-size="${escapeHtml(size)}" aria-pressed="${selected ? 'true' : 'false'}">${escapeHtml(size)}<span>${money(value)}</span></button>`; }).join('')}</div></div>`
       : '';
     const flavorMarkup = flavors.length
-      ? `<fieldset class="product-detail-flavor-options"><legend>${flavorCount > 1 ? `口味選擇（任選${flavorCount}種）` : '口味選擇'}</legend><div class="product-detail-flavor-list" role="group" aria-label="選擇商品口味">${flavors.map(flavor => `<button class="product-detail-flavor-option${selectedFlavors.includes(flavor) ? ' is-selected' : ''}" type="button" data-product-flavor="${escapeHtml(flavor)}" aria-pressed="${selectedFlavors.includes(flavor) ? 'true' : 'false'}">${escapeHtml(flavor)}</button>`).join('')}</div></fieldset>`
+      ? `<fieldset class="product-detail-flavor-options"><legend>${flavorCount > 1 ? `口味選擇（任選${flavorCount}種）` : '口味選擇'}</legend><div class="product-detail-flavor-list" role="group" aria-label="選擇商品口味">${flavors.map(flavor => `<button class="product-detail-flavor-option${selectedFlavors.includes(flavor) ? ' is-selected' : ''}" type="button" data-product-flavor="${escapeHtml(flavor)}" aria-pressed="${selectedFlavors.includes(flavor) ? 'true' : 'false'}">${escapeHtml(flavor)}</button>`).join('')}</div>${isBostonGift ? '<p>新品口味（P5–P7）需補差額：未滿 30 盒每盒 NT$80；滿 30 盒每盒 NT$40。</p>' : ''}</fieldset>`
       : '';
     const purchaseLabel = inStock() ? '加入購物車' : (stock <= 0 ? '已售罄' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應'));
     const saleToggleMarkup = hasSalePrice()

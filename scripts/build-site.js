@@ -22,7 +22,13 @@ const MISSING_URLS_FILE = path.join(ROOT, ".firecrawl", "missing-urls.txt");
 const SITE_CSS_URL = "/assets/site.css?v=20261215-mixed-gift";
 const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-price-label-clean-1";
 const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-merge-1";
-const BOSTON_PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-35-box-threshold-1";
+const BOSTON_PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-gift-flavors-1";
+const BOSTON_FLAVOR_PRODUCT_IDS = new Set([
+  "top-house-boston-classic",
+  "top-house-pa1-boston-gift", "top-house-pa2-boston-gift",
+  "top-house-pa3-boston-gift", "top-house-pa4-boston-gift",
+]);
+const isBostonFlavorProductPath = localPath => [...BOSTON_FLAVOR_PRODUCT_IDS].some(id => localPath.includes(`/${id}`));
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
 const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261028-member-autosave-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
@@ -1822,7 +1828,7 @@ function layout({ title, pathLabel, content, isHome = false, isAbout = false, is
     content,
   });
   const productPurchaseScript = isEmeraldLysk || isCakeProduct || isBeanTartProduct || isSouvenirProduct || isTopHouseProduct
-    ? `<script src="${normalizedLocalPath.includes("/top-house-boston-classic") ? BOSTON_PRODUCT_DETAIL_SCRIPT_URL : PRODUCT_DETAIL_SCRIPT_URL}"></script>`
+    ? `<script src="${isBostonFlavorProductPath(normalizedLocalPath) ? BOSTON_PRODUCT_DETAIL_SCRIPT_URL : PRODUCT_DETAIL_SCRIPT_URL}"></script>`
     : '';
   const topHousePurchaseScript = TOP_HOUSE_PAGE_PATHS.has(pathLabel)
     ? '<script src="/assets/top-house-purchase.js"></script>'
@@ -2720,7 +2726,12 @@ function productFallbackForPath(localPath) {
     size: "",
     storage: "",
     other: "",
-    variants: { sizes: {} },
+    variants: {
+      sizes: {},
+      ...(BOSTON_FLAVOR_PRODUCT_IDS.has(productId)
+        ? { flavors: ["P2 草莓", "P3 藍莓", "P4 香草", "P5 焦糖", "P6 雙倍可可", "P7 檸檬"], flavorCount: 1 }
+        : {}),
+    },
     published: true,
   };
 }
@@ -4479,7 +4490,7 @@ function syncProductDetailSnapshot() {
     const relative = path.relative(OUT_DIR, filePath).split(path.sep);
     const localPath = relative.length > 1 ? `/${relative.slice(0, -1).join("/")}` : "/";
     const productId = productIdForDetailPath(localPath);
-    const productDetailScriptUrl = localPath.includes("/top-house-boston-classic")
+    const productDetailScriptUrl = isBostonFlavorProductPath(localPath)
       ? BOSTON_PRODUCT_DETAIL_SCRIPT_URL
       : PRODUCT_DETAIL_SCRIPT_URL;
     const isTopHousePage = localPath.startsWith(`${TOP_HOUSE_PRODUCT_PATH_PREFIX}/`);
