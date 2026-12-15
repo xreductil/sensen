@@ -1371,7 +1371,10 @@ const adminProductFromRow = (row: ProductRow) => {
     sku: String(metadata.sku || product.id),
     spec: normalizeProductSpec(metadata.spec || product.size || ""),
     day: String(metadata.day || 5),
-    img: String(metadata.img || product.img),
+    // Keep the employee inventory thumbnail aligned with the storefront,
+    // which reads its primary image from products.image_key/product_images.
+    // Older metadata.img values can outlive a primary-image replacement.
+    img: String(product.img || metadata.img || ""),
   };
 };
 
