@@ -57,9 +57,9 @@
           const originalPrices = Object.values(product.variants?.flavorOriginalPrices || {}).map(Number).filter(Number.isFinite);
           const range = values => values.length ? `${formatPrice(Math.min(...values))}～${formatPrice(Math.max(...values)).replace(/^NT\$/, '')}` : '';
           price.textContent = id === 'top-house-boston-classic' && originalPrices.length
-            ? `原價 ${range(originalPrices)}`
+            ? range(originalPrices)
             : updatedTopHouseSpecialIds.has(id) && Number(product.originalPrice) > Number(product.priceValue)
-              ? `原價 ${formatPrice(product.originalPrice)}`
+              ? formatPrice(product.originalPrice)
               : formatPrice(value);
         }
         const title = card.querySelector('.top-house-product-title');
