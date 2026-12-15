@@ -1594,7 +1594,8 @@ const productPriceForQuantity = (product: StoreProduct, quantity: number, varian
   const hasSingleExplicitPriceType = Object.keys(priceTypes).length === 1;
   const hasTieredPrice = !hasSingleExplicitPriceType && originalPrice > salePrice && salePrice > 0;
   const currentQuantity = Math.max(1, Number(quantity || 1));
-  const useSalePrice = hasTieredPrice && currentQuantity >= 30;
+  const saleQuantityThreshold = product.id === "top-house-boston-classic" ? 35 : 30;
+  const useSalePrice = hasTieredPrice && currentQuantity >= saleQuantityThreshold;
   const priceValue = hasTieredPrice
     ? (useSalePrice ? salePrice : originalPrice)
     : Number(basePrice || salePrice || originalPrice) || 0;

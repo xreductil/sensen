@@ -22,6 +22,7 @@ const MISSING_URLS_FILE = path.join(ROOT, ".firecrawl", "missing-urls.txt");
 const SITE_CSS_URL = "/assets/site.css?v=20261215-mixed-gift";
 const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-price-label-clean-1";
 const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-merge-1";
+const BOSTON_PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-35-box-threshold-1";
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
 const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261028-member-autosave-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
@@ -1821,7 +1822,7 @@ function layout({ title, pathLabel, content, isHome = false, isAbout = false, is
     content,
   });
   const productPurchaseScript = isEmeraldLysk || isCakeProduct || isBeanTartProduct || isSouvenirProduct || isTopHouseProduct
-    ? `<script src="${PRODUCT_DETAIL_SCRIPT_URL}"></script>`
+    ? `<script src="${normalizedLocalPath.includes("/top-house-boston-classic") ? BOSTON_PRODUCT_DETAIL_SCRIPT_URL : PRODUCT_DETAIL_SCRIPT_URL}"></script>`
     : '';
   const topHousePurchaseScript = TOP_HOUSE_PAGE_PATHS.has(pathLabel)
     ? '<script src="/assets/top-house-purchase.js"></script>'
@@ -4478,6 +4479,9 @@ function syncProductDetailSnapshot() {
     const relative = path.relative(OUT_DIR, filePath).split(path.sep);
     const localPath = relative.length > 1 ? `/${relative.slice(0, -1).join("/")}` : "/";
     const productId = productIdForDetailPath(localPath);
+    const productDetailScriptUrl = localPath.includes("/top-house-boston-classic")
+      ? BOSTON_PRODUCT_DETAIL_SCRIPT_URL
+      : PRODUCT_DETAIL_SCRIPT_URL;
     const isTopHousePage = localPath.startsWith(`${TOP_HOUSE_PRODUCT_PATH_PREFIX}/`);
     const isSouvenirPage = html.includes("souvenir-product-page");
     const isProductPage = (localPath.startsWith("/product-item/") || isTopHousePage) && (productId || isSouvenirPage || isTopHousePage);
@@ -4519,7 +4523,7 @@ function syncProductDetailSnapshot() {
     }
     updated = updated
       .replace(/\/assets\/site\.css(?:\?[^"']*)?/g, SITE_CSS_URL)
-      .replace(/\/assets\/product-detail-purchase\.js(?:\?[^"']*)?/g, PRODUCT_DETAIL_SCRIPT_URL)
+      .replace(/\/assets\/product-detail-purchase\.js(?:\?[^"']*)?/g, productDetailScriptUrl)
       .replace(/\/assets\/home-news\.js(?:\?[^"']*)?/g, HOME_NEWS_SCRIPT_URL)
       .replace(/<dt>蛋糕吋數<\/dt>/g, "<dt>商品尺寸</dt>");
     if (updated !== html) fs.writeFileSync(filePath, updated);

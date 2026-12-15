@@ -448,6 +448,7 @@
     let showSale = !isTopHouseDetail;
     const hasRequiredFlavors = () => flavorCount <= 1 || selectedFlavors.length === flavorCount;
     const stock = Math.max(0, Number(product.quantity || 0));
+    const saleQuantityThreshold = product.id === 'top-house-boston-classic' ? 35 : 30;
     const inStock = () => product.published !== false && selectedPrice() > 0 && stock > 0 && hasRequiredFlavors();
     // Long cakes are maintained as cake products for layout purposes, but they
     // are sold directly through the storefront cart like regular products.
@@ -471,7 +472,7 @@
       : '';
     const purchaseLabel = inStock() ? '加入購物車' : (stock <= 0 ? '已售罄' : (flavorCount > 1 ? `請選擇${flavorCount}種口味` : '暫停供應'));
     const saleToggleMarkup = hasSalePrice()
-      ? `<button class="product-detail-sale-toggle" type="button" data-product-sale-toggle aria-pressed="false" aria-label="訂購滿30盒以上享有特價優惠"${stock < 30 ? ' disabled' : ''}>${stock < 30 ? '目前庫存不足 30 盒' : '訂購滿30盒以上享有特價優惠'}</button>`
+      ? `<button class="product-detail-sale-toggle" type="button" data-product-sale-toggle aria-pressed="false" aria-label="訂購滿${saleQuantityThreshold}盒以上享有特價優惠"${stock < saleQuantityThreshold ? ' disabled' : ''}>${stock < saleQuantityThreshold ? `目前庫存不足 ${saleQuantityThreshold} 盒` : `訂購滿${saleQuantityThreshold}盒以上享有特價優惠`}</button>`
       : '';
     const purchaseMarkup = isCakeDetail && !hasDirectCart
       ? '<div class="cake-product-purchase"><button class="product-order-info-button cake-add-cart" type="button" data-product-order-info>訂購資訊</button></div>'
@@ -482,17 +483,17 @@
     const updateVariant = () => {
       const available = inStock();
       const currentQuantity = Number(section.querySelector('[data-cake-quantity]')?.textContent || 1);
-      if (hasSalePrice()) showSale = currentQuantity >= 30;
+      if (hasSalePrice()) showSale = currentQuantity >= saleQuantityThreshold;
       else showSale = false;
       const priceElement = section.querySelector('[data-product-detail-price]');
       if (priceElement) priceElement.innerHTML = priceMarkup(product, selectedPrice(), showSale, selectedOriginalPrice());
       const saleToggle = section.querySelector('[data-product-sale-toggle]');
       if (saleToggle) {
         saleToggle.hidden = !hasSalePrice();
-        saleToggle.disabled = stock < 30;
+        saleToggle.disabled = stock < saleQuantityThreshold;
         saleToggle.setAttribute('aria-pressed', String(showSale));
-        saleToggle.textContent = stock < 30 ? '目前庫存不足 30 盒' : '訂購滿30盒以上享有特價優惠';
-        saleToggle.setAttribute('aria-label', showSale ? '返回原價' : '訂購滿30盒以上享有特價優惠');
+        saleToggle.textContent = stock < saleQuantityThreshold ? `目前庫存不足 ${saleQuantityThreshold} 盒` : `訂購滿${saleQuantityThreshold}盒以上享有特價優惠`;
+        saleToggle.setAttribute('aria-label', showSale ? '返回原價' : `訂購滿${saleQuantityThreshold}盒以上享有特價優惠`);
       }
       section.querySelectorAll('[data-product-size]').forEach(button => {
         const isSelected = button.dataset.productSize === selectedSize;
@@ -547,7 +548,7 @@
 
     section.querySelector('[data-product-sale-toggle]')?.addEventListener('click', () => {
       const quantityOutput = section.querySelector('[data-cake-quantity]');
-      if (quantityOutput && stock >= 30) quantityOutput.textContent = String(Math.min(stock, Math.max(30, Number(quantityOutput.textContent || 1))));
+      if (quantityOutput && stock >= saleQuantityThreshold) quantityOutput.textContent = String(Math.min(stock, Math.max(saleQuantityThreshold, Number(quantityOutput.textContent || 1))));
       showSale = true;
       updateVariant();
     });
