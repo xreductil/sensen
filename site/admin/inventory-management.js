@@ -176,11 +176,22 @@
     });
     if (!rows.length && !isTiered && salePrice > 0) rows.push(['不指定', salePrice]);
     const configuredDefault = String(product?.variants?.defaultSize || product?.variants?.defaultPriceType || '').trim();
+    const flavorSalePrices = product?.variants?.flavorPrices && typeof product.variants.flavorPrices === 'object' ? product.variants.flavorPrices : {};
+    const flavorOriginalPrices = product?.variants?.flavorOriginalPrices && typeof product.variants.flavorOriginalPrices === 'object' ? product.variants.flavorOriginalPrices : {};
+    const flavors = Array.isArray(product?.variants?.flavors) ? product.variants.flavors : [];
+    const flavorOptions = flavors.map(flavor => {
+      const label = String(flavor || '').trim();
+      const sale = Number(flavorSalePrices[label]);
+      const original = Number(flavorOriginalPrices[label]);
+      if (!label || !Number.isFinite(sale) || sale <= 0) return null;
+      return { label, salePrice: sale, originalPrice: Number.isFinite(original) && original > 0 ? original : sale };
+    }).filter(Boolean);
     return {
       originalPrice: isTiered ? originalPrice : Number(rows[0]?.[1] || salePrice || originalPrice || 0),
       salePrice: isTiered ? salePrice : Number(rows[0]?.[1] || salePrice || originalPrice || 0),
       isTiered,
       options: rows,
+      flavorOptions,
       defaultOption: rows.find(([label]) => label === configuredDefault)?.[0] || rows[0]?.[0] || '',
     };
   }
@@ -375,9 +386,45 @@
     const field = document.createElement('div');
     field.className = 'col-12';
     field.dataset.inventoryFlavorEditor = '';
-    field.innerHTML = '<div class="border rounded p-3 bg-light-subtle"><label class="form-label mb-1">口味選項</label><div class="small text-secondary mb-2">需要在前台顯示口味按鈕時使用；請以逗號、頓號或換行分隔，例如：烏豆沙、芋頭、抹茶、棗泥。</div><div class="row g-2"><div class="col-md-8"><input class="form-control" name="flavorOptions" placeholder="烏豆沙、芋頭、抹茶、棗泥"></div><div class="col-md-4"><label class="form-label small mb-1">任選數量<input class="form-control" name="flavorCount" type="number" min="1" step="1" placeholder="例如：3"></label></div></div></div>';
+    field.innerHTML = '<div class="border rounded p-3 bg-light-subtle"><label class="form-label mb-1">口味選項</label><div class="small text-secondary mb-2">需要在前台顯示口味按鈕時使用；請以逗號、頓號或換行分隔，例如：烏豆沙、芋頭、抹茶、棗泥。</div><div class="row g-2"><div class="col-md-8"><input class="form-control" name="flavorOptions" placeholder="烏豆沙、芋頭、抹茶、棗泥"></div><div class="col-md-4"><label class="form-label small mb-1">任選數量<input class="form-control" name="flavorCount" type="number" min="1" step="1" placeholder="例如：3"></label></div></div><div class="mt-3"><div class="form-label mb-1">各口味價格</div><div class="small text-secondary mb-2">前台會依選取的口味使用此處價格；原價不可低於特價。</div><div data-inventory-flavor-prices></div></div></div>';
     anchor.insertAdjacentElement('afterend', field);
+    form.elements.flavorOptions.addEventListener('change', () => {
+      const flavors = [...new Set(String(form.elements.flavorOptions.value || '').split(/[,，、/\n]+/).map(value => value.trim()).filter(Boolean))];
+      renderFlavorPriceRows(form, flavors);
+    });
     return field;
+  }
+
+  function renderFlavorPriceRows(form, flavors) {
+    const container = form.querySelector('[data-inventory-flavor-prices]');
+    if (!container) return;
+    const current = new Map([...container.querySelectorAll('[data-flavor-price-row]')].map(row => [row.dataset.flavorPriceRow, {
+      original: row.querySelector('[data-flavor-original-price]')?.value,
+      sale: row.querySelector('[data-flavor-sale-price]')?.value,
+    }]));
+    container.replaceChildren();
+    const defaults = form._flavorPriceDefaults || {};
+    flavors.forEach(flavor => {
+      const prior = current.get(flavor) || {};
+      const original = prior.original !== undefined ? prior.original : defaults.original?.[flavor] ?? defaults.fallbackOriginal ?? '';
+      const sale = prior.sale !== undefined ? prior.sale : defaults.sale?.[flavor] ?? defaults.fallbackSale ?? '';
+      const row = document.createElement('div');
+      row.className = 'row g-2 align-items-end mb-2';
+      row.dataset.flavorPriceRow = flavor;
+      const name = document.createElement('div');
+      name.className = 'col-md-4 small fw-semibold pb-2';
+      name.textContent = flavor;
+      const originalColumn = document.createElement('div');
+      originalColumn.className = 'col-md-4';
+      originalColumn.innerHTML = '<label class="form-label small mb-1">原價<input class="form-control" data-flavor-original-price type="number" min="0.01" step="0.01"></label>';
+      const saleColumn = document.createElement('div');
+      saleColumn.className = 'col-md-4';
+      saleColumn.innerHTML = '<label class="form-label small mb-1">特價<input class="form-control" data-flavor-sale-price type="number" min="0.01" step="0.01"></label>';
+      originalColumn.querySelector('input').value = original;
+      saleColumn.querySelector('input').value = sale;
+      row.append(name, originalColumn, saleColumn);
+      container.append(row);
+    });
   }
 
   function collectFlavorSettings() {
@@ -388,11 +435,25 @@
       .map(value => value.trim())
       .filter(Boolean))];
     const count = Number(form.elements.flavorCount?.value || 0);
-    if (!flavors.length) return { flavors: [], flavorCount: 0 };
+    if (!flavors.length) return { flavors: [], flavorCount: 0, flavorPrices: {}, flavorOriginalPrices: {} };
     if (!Number.isInteger(count) || count < 1 || count > flavors.length) {
       throw new Error(`任選數量需介於 1 至 ${flavors.length} 種之間。`);
     }
-    return { flavors, flavorCount: count };
+    const flavorPrices = {};
+    const flavorOriginalPrices = {};
+    for (const row of form.querySelectorAll('[data-flavor-price-row]')) {
+      const flavor = row.dataset.flavorPriceRow;
+      const original = Number(row.querySelector('[data-flavor-original-price]')?.value);
+      const sale = Number(row.querySelector('[data-flavor-sale-price]')?.value);
+      if (!Number.isFinite(original) || original <= 0 || !Number.isFinite(sale) || sale <= 0) {
+        throw new Error(`「${flavor}」請填寫有效的原價與特價。`);
+      }
+      if (original < sale) throw new Error(`「${flavor}」原價不可低於特價。`);
+      flavorPrices[flavor] = Number(sale.toFixed(2));
+      flavorOriginalPrices[flavor] = Number(original.toFixed(2));
+    }
+    if (Object.keys(flavorPrices).length !== flavors.length) throw new Error('請確認每個口味都有價格欄位。');
+    return { flavors, flavorCount: count, flavorPrices, flavorOriginalPrices };
   }
 
   function renderFilters() {
@@ -436,7 +497,16 @@
     currentPage = Math.min(Math.max(1, currentPage), totalPages);
     const start = (currentPage - 1) * pageSize;
     const visible = filtered.slice(start, start + pageSize);
-    $('[data-sensen-table="inventory"]').innerHTML = visible.length ? visible.map(item => { const summary = productPriceSummary(item); const markDefault = label => label === summary.defaultOption ? ' <small class="text-secondary">預設</small>' : ''; const priceMarkup = summary.isTiered ? `<div><span class="text-secondary">原價</span> ${money(summary.originalPrice)}${markDefault('原價')}</div><div><span class="text-danger">特價</span> ${money(summary.salePrice)}${markDefault('特價')}</div>${summary.options.filter(([label]) => !['原價', '特價'].includes(label)).map(([label, value]) => `<small class="d-block text-secondary">${escapeHtml(label)}：${money(value)}${markDefault(label)}</small>`).join('')}` : summary.options.map(([label, value]) => `<div><span class="text-secondary">${escapeHtml(label)}</span> ${money(value)}${markDefault(label)}</div>`).join(''); return `<tr class="align-middle"><td><div class="d-flex align-items-center gap-3"><img src="${escapeHtml(item.img || '/images/admin/product-1.webp')}" alt="${escapeHtml(item.title)}" class="avatar avatar-md rounded object-fit-cover" style="width:48px;height:48px;" data-fallback-image><div><strong>${escapeHtml(item.title)}</strong><small class="d-block text-secondary">${escapeHtml(item.day || '')} 天製作</small></div></div></td><td>${escapeHtml(item.sku || item.id)}</td><td>${escapeHtml(item.cat || '')}</td><td>${escapeHtml(displaySpec(item.spec) || '—')}</td><td>${priceMarkup}</td><td class="${Number(item.quantity || 0) < 10 ? 'text-danger fw-bold' : ''}">${Number(item.quantity || 0)}</td><td><span class="badge ${item.published === false ? 'text-bg-secondary' : 'text-bg-success'}">${item.published === false ? '下架' : '上架'}</span></td><td><button type="button" class="btn btn-sm btn-outline-primary me-1" data-inventory-edit="${escapeHtml(item.id)}">編輯</button><button type="button" class="btn btn-sm btn-outline-secondary me-1" data-inventory-toggle="${escapeHtml(item.id)}">${item.published === false ? '上架' : '下架'}</button><button type="button" class="btn btn-sm btn-outline-danger" data-inventory-delete="${escapeHtml(item.id)}">刪除</button></td></tr>`; }).join('') : '<tr><td colspan="8" class="text-secondary py-4">沒有符合條件的商品。</td></tr>';
+    $('[data-sensen-table="inventory"]').innerHTML = visible.length ? visible.map(item => {
+      const summary = productPriceSummary(item);
+      const markDefault = label => label === summary.defaultOption ? ' <small class="text-secondary">預設</small>' : '';
+      const priceMarkup = summary.flavorOptions.length
+        ? summary.flavorOptions.map(({ label, originalPrice, salePrice }) => `<div><span class="text-secondary">${escapeHtml(label)}</span> <span class="text-secondary">原價</span> ${money(originalPrice)} <span class="text-danger">特價</span> ${money(salePrice)}</div>`).join('')
+        : summary.isTiered
+          ? `<div><span class="text-secondary">原價</span> ${money(summary.originalPrice)}${markDefault('原價')}</div><div><span class="text-danger">特價</span> ${money(summary.salePrice)}${markDefault('特價')}</div>${summary.options.filter(([label]) => !['原價', '特價'].includes(label)).map(([label, value]) => `<small class="d-block text-secondary">${escapeHtml(label)}：${money(value)}${markDefault(label)}</small>`).join('')}`
+          : summary.options.map(([label, value]) => `<div><span class="text-secondary">${escapeHtml(label)}</span> ${money(value)}${markDefault(label)}</div>`).join('');
+      return `<tr class="align-middle"><td><div class="d-flex align-items-center gap-3"><img src="${escapeHtml(item.img || '/images/admin/product-1.webp')}" alt="${escapeHtml(item.title)}" class="avatar avatar-md rounded object-fit-cover" style="width:48px;height:48px;" data-fallback-image><div><strong>${escapeHtml(item.title)}</strong><small class="d-block text-secondary">${escapeHtml(item.day || '')} 天製作</small></div></div></td><td>${escapeHtml(item.sku || item.id)}</td><td>${escapeHtml(item.cat || '')}</td><td>${escapeHtml(displaySpec(item.spec) || '—')}</td><td>${priceMarkup}</td><td class="${Number(item.quantity || 0) < 10 ? 'text-danger fw-bold' : ''}">${Number(item.quantity || 0)}</td><td><span class="badge ${item.published === false ? 'text-bg-secondary' : 'text-bg-success'}">${item.published === false ? '下架' : '上架'}</span></td><td><button type="button" class="btn btn-sm btn-outline-primary me-1" data-inventory-edit="${escapeHtml(item.id)}">編輯</button><button type="button" class="btn btn-sm btn-outline-secondary me-1" data-inventory-toggle="${escapeHtml(item.id)}">${item.published === false ? '上架' : '下架'}</button><button type="button" class="btn btn-sm btn-outline-danger" data-inventory-delete="${escapeHtml(item.id)}">刪除</button></td></tr>`;
+    }).join('') : '<tr><td colspan="8" class="text-secondary py-4">沒有符合條件的商品。</td></tr>';
     $$('[data-fallback-image]').forEach(image => image.addEventListener('error', () => {
       image.removeAttribute('data-fallback-image');
       image.src = '/images/admin/product-1.webp';
@@ -483,8 +553,16 @@
     form._editingVariants = product?.variants && typeof product.variants === 'object' ? { ...product.variants } : {};
     const flavors = Array.isArray(form._editingVariants.flavors) ? form._editingVariants.flavors.map(value => String(value || '').trim()).filter(Boolean) : [];
     if (flavorEditor) {
+      form.querySelector('[data-inventory-flavor-prices]')?.replaceChildren();
       form.elements.flavorOptions.value = flavors.join('、');
       form.elements.flavorCount.value = flavors.length ? Number(form._editingVariants.flavorCount || 1) : '';
+      form._flavorPriceDefaults = {
+        sale: form._editingVariants.flavorPrices && typeof form._editingVariants.flavorPrices === 'object' ? form._editingVariants.flavorPrices : {},
+        original: form._editingVariants.flavorOriginalPrices && typeof form._editingVariants.flavorOriginalPrices === 'object' ? form._editingVariants.flavorOriginalPrices : {},
+        fallbackSale: summary.salePrice || '',
+        fallbackOriginal: Math.max(summary.originalPrice || 0, summary.salePrice || 0) || '',
+      };
+      renderFlavorPriceRows(form, flavors);
     }
     const thumbnail = thumbnailSettings(product);
     ['desktop', 'mobile'].forEach(device => {
@@ -541,6 +619,14 @@
     try {
       const { sizeOptions, priceTypes, defaultSize, defaultPriceType } = collectPriceOptions();
       const flavorSettings = collectFlavorSettings();
+      if (flavorSettings.flavors.length) {
+        const defaultFlavor = flavorSettings.flavors[0];
+        const defaultFlavorSale = flavorSettings.flavorPrices[defaultFlavor];
+        const defaultFlavorOriginal = flavorSettings.flavorOriginalPrices[defaultFlavor];
+        if (defaultSize) sizeOptions[defaultSize] = defaultFlavorSale;
+        priceTypes['原價'] = defaultFlavorOriginal;
+        priceTypes['特價'] = defaultFlavorSale;
+      }
       const variants = { ...(form._editingVariants || {}), sizes: sizeOptions, defaultSize };
       if (Object.keys(priceTypes).length) {
         variants.priceTypes = priceTypes;
@@ -552,9 +638,13 @@
       if (flavorSettings.flavors.length) {
         variants.flavors = flavorSettings.flavors;
         variants.flavorCount = flavorSettings.flavorCount;
+        variants.flavorPrices = flavorSettings.flavorPrices;
+        variants.flavorOriginalPrices = flavorSettings.flavorOriginalPrices;
       } else {
         delete variants.flavors;
         delete variants.flavorCount;
+        delete variants.flavorPrices;
+        delete variants.flavorOriginalPrices;
       }
       const selectedDefaultPrice = defaultSize
         ? sizeOptions[defaultSize]
