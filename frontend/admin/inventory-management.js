@@ -237,14 +237,15 @@
     if (!container) return;
     const row = document.createElement('div');
     row.className = 'row g-2 align-items-end mb-2 inventory-price-option';
+    const namedPriceType = Array.isArray(option) && option.length >= 3;
     const optionLabel = String(option[0] || '').trim();
-    const priceType = ['原價', '特價'].includes(optionLabel) ? optionLabel : '';
+    const priceType = namedPriceType ? String(option[1] || '').trim() : ['原價', '特價'].includes(optionLabel) ? optionLabel : '';
     const isUnspecified = ['不指定', '售價'].includes(optionLabel);
-    const specLabel = priceType || isUnspecified ? '' : optionLabel;
+    const specLabel = namedPriceType ? optionLabel : priceType || isUnspecified ? '' : optionLabel;
     row.innerHTML = `<div class="col-sm-2"><label class="form-check mb-2"><input class="form-check-input" data-price-option-default type="radio" name="inventoryDefaultPrice" aria-label="設為預設價格"><span class="form-check-label">預設</span></label></div><div class="col-sm-3"><label class="form-label small mb-1">規格／名稱<input class="form-control" data-price-option-spec type="text"></label></div><div class="col-sm-3"><label class="form-label small mb-1">價格類型<select class="form-select" data-price-option-type><option value="">不指定</option><option value="原價">原價</option><option value="特價">特價</option></select></label></div><div class="col-sm-3"><label class="form-label small mb-1">售價<input class="form-control" data-price-option-value type="number" min="0.01" step="0.01" placeholder="例如：1080"></label></div><div class="col-sm-1"><button type="button" class="btn btn-outline-danger w-100" data-remove-price-option aria-label="移除這組售價">移除</button></div>`;
     row.querySelector('[data-price-option-spec]').value = specLabel;
     row.querySelector('[data-price-option-type]').value = priceType;
-    row.querySelector('[data-price-option-value]').value = option[1] ?? '';
+    row.querySelector('[data-price-option-value]').value = namedPriceType ? option[2] ?? '' : option[1] ?? '';
     row.querySelector('[data-price-option-default]').checked = isDefault;
     row.querySelector('[data-remove-price-option]').addEventListener('click', () => { row.remove(); ensureDefaultPriceOption(); });
     container.append(row);
@@ -255,27 +256,48 @@
     const container = ensurePriceOptionsEditor();
     const sizeOptions = {};
     const priceTypes = {};
+    const namedPriceTypes = {};
     const rows = [...(container?.querySelectorAll('.inventory-price-option') || [])];
     let defaultSize = '';
     let defaultPriceType = '';
+    let defaultFlavor = '';
     for (const row of rows) {
       const spec = row.querySelector('[data-price-option-spec]').value.trim();
       const priceType = row.querySelector('[data-price-option-type]').value.trim();
       const value = Number(row.querySelector('[data-price-option-value]').value);
       if (!spec && !priceType && !row.querySelector('[data-price-option-value]').value) continue;
-      if (!Number.isFinite(value) || value < 0) throw new Error('每組售價都需要填寫有效價格（不可為負數）；沒有規格時請維持價格類型「不指定」。');
+      if (!Number.isFinite(value) || value <= 0) throw new Error('每組售價都需要填寫大於 0 的有效價格；沒有規格時請維持價格類型「不指定」。');
       const normalizedValue = Number(value.toFixed(2));
-      if (spec) sizeOptions[spec] = normalizedValue;
+      if (spec && ['原價', '特價'].includes(priceType)) {
+        namedPriceTypes[spec] ||= {};
+        if (namedPriceTypes[spec][priceType] !== undefined) throw new Error(`「${spec}」的${priceType}重複，請保留一組。`);
+        namedPriceTypes[spec][priceType] = normalizedValue;
+      } else if (spec) sizeOptions[spec] = normalizedValue;
       else if (priceType) priceTypes[priceType] = normalizedValue;
       else priceTypes['不指定'] = normalizedValue;
       if (row.querySelector('[data-price-option-default]')?.checked) {
-        if (spec) defaultSize = spec;
+        if (spec && ['原價', '特價'].includes(priceType)) defaultFlavor = spec;
+        else if (spec) defaultSize = spec;
         else defaultPriceType = priceType || '不指定';
       }
     }
-    if (!Object.keys(sizeOptions).length && !Object.keys(priceTypes).length) throw new Error('請至少新增一組規格售價。');
-    if (!defaultSize && !defaultPriceType && (Object.keys(sizeOptions).length || Object.keys(priceTypes).length)) throw new Error('請勾選一組預設價格。');
-    return { sizeOptions, priceTypes, defaultSize, defaultPriceType };
+    const flavorPrices = {};
+    const flavorOriginalPrices = {};
+    const flavors = [];
+    for (const [flavor, values] of Object.entries(namedPriceTypes)) {
+      if (values['原價'] !== undefined && values['特價'] !== undefined) {
+        if (values['原價'] < values['特價']) throw new Error(`「${flavor}」原價不可低於特價。`);
+        flavors.push(flavor);
+        flavorOriginalPrices[flavor] = values['原價'];
+        flavorPrices[flavor] = values['特價'];
+      } else {
+        throw new Error(`「${flavor}」請同時設定原價與特價；單一價格請將價格類型設為「不指定」。`);
+      }
+    }
+    const hasNamedPrices = Object.keys(namedPriceTypes).length > 0;
+    if (!Object.keys(sizeOptions).length && !Object.keys(priceTypes).length && !hasNamedPrices) throw new Error('請至少新增一組規格售價。');
+    if (!defaultSize && !defaultPriceType && !defaultFlavor && (Object.keys(sizeOptions).length || Object.keys(priceTypes).length || hasNamedPrices)) throw new Error('請勾選一組預設價格。');
+    return { sizeOptions, priceTypes, defaultSize, defaultPriceType, defaultFlavor, flavors, flavorPrices, flavorOriginalPrices };
   }
 
   function thumbnailSettings(product) {
@@ -386,74 +408,25 @@
     const field = document.createElement('div');
     field.className = 'col-12';
     field.dataset.inventoryFlavorEditor = '';
-    field.innerHTML = '<div class="border rounded p-3 bg-light-subtle"><label class="form-label mb-1">口味選項</label><div class="small text-secondary mb-2">需要在前台顯示口味按鈕時使用；請以逗號、頓號或換行分隔，例如：烏豆沙、芋頭、抹茶、棗泥。</div><div class="row g-2"><div class="col-md-8"><input class="form-control" name="flavorOptions" placeholder="烏豆沙、芋頭、抹茶、棗泥"></div><div class="col-md-4"><label class="form-label small mb-1">任選數量<input class="form-control" name="flavorCount" type="number" min="1" step="1" placeholder="例如：3"></label></div></div><div class="mt-3"><div class="form-label mb-1">各口味價格</div><div class="small text-secondary mb-2">前台會依選取的口味使用此處價格；原價不可低於特價。</div><div data-inventory-flavor-prices></div></div></div>';
+    field.innerHTML = '<div class="border rounded p-3 bg-light-subtle"><label class="form-label mb-1">口味選項</label><div class="small text-secondary mb-2">若多組售價以同一規格／名稱設定了原價與特價，口味會自動從名稱帶入；其他商品可在此輸入口味，以逗號、頓號或換行分隔。</div><div class="row g-2"><div class="col-md-8"><input class="form-control" name="flavorOptions" placeholder="烏豆沙、芋頭、抹茶、棗泥"></div><div class="col-md-4"><label class="form-label small mb-1">任選數量<input class="form-control" name="flavorCount" type="number" min="1" step="1" placeholder="例如：3"></label></div></div></div>';
     anchor.insertAdjacentElement('afterend', field);
-    form.elements.flavorOptions.addEventListener('change', () => {
-      const flavors = [...new Set(String(form.elements.flavorOptions.value || '').split(/[,，、/\n]+/).map(value => value.trim()).filter(Boolean))];
-      renderFlavorPriceRows(form, flavors);
-    });
     return field;
   }
 
-  function renderFlavorPriceRows(form, flavors) {
-    const container = form.querySelector('[data-inventory-flavor-prices]');
-    if (!container) return;
-    const current = new Map([...container.querySelectorAll('[data-flavor-price-row]')].map(row => [row.dataset.flavorPriceRow, {
-      original: row.querySelector('[data-flavor-original-price]')?.value,
-      sale: row.querySelector('[data-flavor-sale-price]')?.value,
-    }]));
-    container.replaceChildren();
-    const defaults = form._flavorPriceDefaults || {};
-    flavors.forEach(flavor => {
-      const prior = current.get(flavor) || {};
-      const original = prior.original !== undefined ? prior.original : defaults.original?.[flavor] ?? defaults.fallbackOriginal ?? '';
-      const sale = prior.sale !== undefined ? prior.sale : defaults.sale?.[flavor] ?? defaults.fallbackSale ?? '';
-      const row = document.createElement('div');
-      row.className = 'row g-2 align-items-end mb-2';
-      row.dataset.flavorPriceRow = flavor;
-      const name = document.createElement('div');
-      name.className = 'col-md-4 small fw-semibold pb-2';
-      name.textContent = flavor;
-      const originalColumn = document.createElement('div');
-      originalColumn.className = 'col-md-4';
-      originalColumn.innerHTML = '<label class="form-label small mb-1">原價<input class="form-control" data-flavor-original-price type="number" min="0.01" step="0.01"></label>';
-      const saleColumn = document.createElement('div');
-      saleColumn.className = 'col-md-4';
-      saleColumn.innerHTML = '<label class="form-label small mb-1">特價<input class="form-control" data-flavor-sale-price type="number" min="0.01" step="0.01"></label>';
-      originalColumn.querySelector('input').value = original;
-      saleColumn.querySelector('input').value = sale;
-      row.append(name, originalColumn, saleColumn);
-      container.append(row);
-    });
-  }
-
-  function collectFlavorSettings() {
+  function collectFlavorSettings(pricedFlavors = []) {
     const form = $('#inventory-product-form');
     ensureFlavorEditor();
-    const flavors = [...new Set(String(form.elements.flavorOptions?.value || '')
+    const enteredFlavors = [...new Set(String(form.elements.flavorOptions?.value || '')
       .split(/[,，、/\n]+/)
       .map(value => value.trim())
       .filter(Boolean))];
-    const count = Number(form.elements.flavorCount?.value || 0);
-    if (!flavors.length) return { flavors: [], flavorCount: 0, flavorPrices: {}, flavorOriginalPrices: {} };
+    const flavors = pricedFlavors.length ? pricedFlavors : enteredFlavors;
+    const count = Number(form.elements.flavorCount?.value || (pricedFlavors.length ? 1 : 0));
+    if (!flavors.length) return { flavors: [], flavorCount: 0 };
     if (!Number.isInteger(count) || count < 1 || count > flavors.length) {
       throw new Error(`任選數量需介於 1 至 ${flavors.length} 種之間。`);
     }
-    const flavorPrices = {};
-    const flavorOriginalPrices = {};
-    for (const row of form.querySelectorAll('[data-flavor-price-row]')) {
-      const flavor = row.dataset.flavorPriceRow;
-      const original = Number(row.querySelector('[data-flavor-original-price]')?.value);
-      const sale = Number(row.querySelector('[data-flavor-sale-price]')?.value);
-      if (!Number.isFinite(original) || original <= 0 || !Number.isFinite(sale) || sale <= 0) {
-        throw new Error(`「${flavor}」請填寫有效的原價與特價。`);
-      }
-      if (original < sale) throw new Error(`「${flavor}」原價不可低於特價。`);
-      flavorPrices[flavor] = Number(sale.toFixed(2));
-      flavorOriginalPrices[flavor] = Number(original.toFixed(2));
-    }
-    if (Object.keys(flavorPrices).length !== flavors.length) throw new Error('請確認每個口味都有價格欄位。');
-    return { flavors, flavorCount: count, flavorPrices, flavorOriginalPrices };
+    return { flavors, flavorCount: count };
   }
 
   function renderFilters() {
@@ -553,16 +526,8 @@
     form._editingVariants = product?.variants && typeof product.variants === 'object' ? { ...product.variants } : {};
     const flavors = Array.isArray(form._editingVariants.flavors) ? form._editingVariants.flavors.map(value => String(value || '').trim()).filter(Boolean) : [];
     if (flavorEditor) {
-      form.querySelector('[data-inventory-flavor-prices]')?.replaceChildren();
       form.elements.flavorOptions.value = flavors.join('、');
       form.elements.flavorCount.value = flavors.length ? Number(form._editingVariants.flavorCount || 1) : '';
-      form._flavorPriceDefaults = {
-        sale: form._editingVariants.flavorPrices && typeof form._editingVariants.flavorPrices === 'object' ? form._editingVariants.flavorPrices : {},
-        original: form._editingVariants.flavorOriginalPrices && typeof form._editingVariants.flavorOriginalPrices === 'object' ? form._editingVariants.flavorOriginalPrices : {},
-        fallbackSale: summary.salePrice || '',
-        fallbackOriginal: Math.max(summary.originalPrice || 0, summary.salePrice || 0) || '',
-      };
-      renderFlavorPriceRows(form, flavors);
     }
     const thumbnail = thumbnailSettings(product);
     ['desktop', 'mobile'].forEach(device => {
@@ -580,15 +545,28 @@
     form.elements.newArrival.checked = product ? product.newArrival === true : true;
     if (dietaryInput) dietaryInput.checked = ['蛋奶素', '奶蛋素'].includes(String(product?.dietary || '').trim());
     const defaultSize = String(product?.variants?.defaultSize || product?.variants?.defaultPriceType || '').trim() || summary.options.find(([, value]) => Number(value) === Number(summary.salePrice))?.[0] || summary.options[0]?.[0] || '';
+    const flavorPriceRows = summary.flavorOptions.flatMap(({ label, originalPrice, salePrice }) => [
+      [label, '原價', originalPrice],
+      [label, '特價', salePrice],
+    ]);
+    const pricedFlavorNames = new Set(summary.flavorOptions.map(({ label }) => label));
+    const standardPriceRows = summary.options.filter(([label]) =>
+      !['原價', '特價'].includes(label) && !pricedFlavorNames.has(label));
     const priceRows = product
-      ? summary.options.length
-        ? summary.options
+      ? [...standardPriceRows, ...flavorPriceRows].length
+        ? [...standardPriceRows, ...flavorPriceRows]
         : summary.isTiered
           ? [['原價', summary.originalPrice], ['特價', summary.salePrice]]
           : [['不指定', summary.salePrice]]
       : [['不指定', '']];
     const optionLabels = [...new Set([...summary.options.map(([label]) => label), ...(summary.isTiered || !product ? ['原價', '特價'] : [])])];
-    priceRows.forEach(option => addPriceOptionRow(option, option[0] === defaultSize || (!defaultSize && option[0] === '原價'), optionLabels));
+    priceRows.forEach(option => {
+      const isNamedFlavorRow = option.length >= 3;
+      const isDefault = isNamedFlavorRow
+        ? !defaultSize && option[0] === (form._editingVariants.flavors?.[0] || summary.flavorOptions[0]?.label) && option[1] === '特價'
+        : option[0] === defaultSize || (!defaultSize && option[0] === '原價');
+      addPriceOptionRow(option, isDefault, optionLabels);
+    });
     $('#inventory-product-message').textContent = '';
     dialog.showModal();
   }
@@ -617,13 +595,16 @@
     message.textContent = '';
     message.className = 'small';
     try {
-      const { sizeOptions, priceTypes, defaultSize, defaultPriceType } = collectPriceOptions();
-      const flavorSettings = collectFlavorSettings();
-      if (flavorSettings.flavors.length) {
-        const defaultFlavor = flavorSettings.flavors[0];
-        const defaultFlavorSale = flavorSettings.flavorPrices[defaultFlavor];
-        const defaultFlavorOriginal = flavorSettings.flavorOriginalPrices[defaultFlavor];
-        if (defaultSize) sizeOptions[defaultSize] = defaultFlavorSale;
+      const priceSettings = collectPriceOptions();
+      const { sizeOptions, priceTypes, defaultPriceType } = priceSettings;
+      const configuredDefaultSize = String(form._editingVariants?.defaultSize || '').trim();
+      const defaultSize = priceSettings.defaultSize || (configuredDefaultSize && Object.prototype.hasOwnProperty.call(sizeOptions, configuredDefaultSize) ? configuredDefaultSize : '');
+      const flavorSettings = collectFlavorSettings(priceSettings.flavors);
+      if (priceSettings.flavors.length) {
+        const defaultFlavor = priceSettings.flavors[0];
+        const defaultFlavorSale = priceSettings.flavorPrices[defaultFlavor];
+        const defaultFlavorOriginal = priceSettings.flavorOriginalPrices[defaultFlavor];
+        if (defaultSize && Number.isFinite(defaultFlavorSale)) sizeOptions[defaultSize] = defaultFlavorSale;
         priceTypes['原價'] = defaultFlavorOriginal;
         priceTypes['特價'] = defaultFlavorSale;
       }
@@ -638,8 +619,13 @@
       if (flavorSettings.flavors.length) {
         variants.flavors = flavorSettings.flavors;
         variants.flavorCount = flavorSettings.flavorCount;
-        variants.flavorPrices = flavorSettings.flavorPrices;
-        variants.flavorOriginalPrices = flavorSettings.flavorOriginalPrices;
+        if (Object.keys(priceSettings.flavorPrices).length) {
+          variants.flavorPrices = priceSettings.flavorPrices;
+          variants.flavorOriginalPrices = priceSettings.flavorOriginalPrices;
+        } else {
+          delete variants.flavorPrices;
+          delete variants.flavorOriginalPrices;
+        }
       } else {
         delete variants.flavors;
         delete variants.flavorCount;
