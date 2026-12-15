@@ -1577,13 +1577,17 @@ const productVariant = (product: StoreProduct, options: Record<string, unknown> 
   };
 };
 
-const productPriceForQuantity = (product: StoreProduct, quantity: number, basePrice = product.priceValue) => {
+const productPriceForQuantity = (product: StoreProduct, quantity: number, variant: ReturnType<typeof productVariant>) => {
   const variants = product.variants && typeof product.variants === "object" ? product.variants : {};
   const priceTypes = variants.priceTypes && typeof variants.priceTypes === "object" && !Array.isArray(variants.priceTypes)
     ? variants.priceTypes as Record<string, unknown>
     : {};
-  const originalPrice = Number(priceTypes["原價"] ?? product.originalPrice ?? basePrice) || 0;
-  const salePrice = Number(priceTypes["特價"] ?? product.priceValue ?? basePrice) || 0;
+  const flavorOriginalPrices = variants.flavorOriginalPrices && typeof variants.flavorOriginalPrices === "object" && !Array.isArray(variants.flavorOriginalPrices)
+    ? variants.flavorOriginalPrices as Record<string, unknown>
+    : {};
+  const basePrice = variant?.priceValue ?? product.priceValue;
+  const originalPrice = Number(flavorOriginalPrices[variant?.flavor || ""] ?? priceTypes["原價"] ?? product.originalPrice ?? basePrice) || 0;
+  const salePrice = Number(basePrice || priceTypes["特價"] || product.priceValue) || 0;
   const hasSingleExplicitPriceType = Object.keys(priceTypes).length === 1;
   const hasTieredPrice = !hasSingleExplicitPriceType && originalPrice > salePrice && salePrice > 0;
   const currentQuantity = Math.max(1, Number(quantity || 1));
@@ -1692,7 +1696,7 @@ const cartSummary = async (env: Env, guestId: string) => {
     const variant = productVariant(product, options);
     const key = String(row.cart_variant_key || variantKey(variant));
     const qty = Math.max(1, Number(row.cart_quantity || 1));
-    const pricing = productPriceForQuantity(product, qty, variant?.priceValue ?? product.priceValue);
+    const pricing = productPriceForQuantity(product, qty, variant);
     return {
       ...product,
       dbProductId: Number(row.db_id),
@@ -2414,9 +2418,10 @@ export default {
 
         if (url.pathname === "/api/admin/products" && request.method === "GET") {
           const pagination = readPagination(url, 100);
-          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM products").first<{ count: number }>();
+          const total = await env.DB.prepare("SELECT COUNT(*) AS count FROM products WHERE COALESCE(json_extract(metadata_json, '$.mergedInto'), '') = ''").first<{ count: number }>();
           const result = await env.DB.prepare(`${productSelect}
             LEFT JOIN categories c ON c.id = p.category_id
+            WHERE COALESCE(json_extract(p.metadata_json, '$.mergedInto'), '') = ''
             ORDER BY p.id DESC LIMIT ?1 OFFSET ?2`).bind(pagination.pageSize, pagination.offset).all<ProductRow>();
           return json(request, {
             products: result.results.map(adminProductFromRow),

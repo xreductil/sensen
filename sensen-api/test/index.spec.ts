@@ -286,6 +286,39 @@ describe("sensen-api Worker", () => {
     }
   });
 
+  it("prices merged Boston pie flavors by their own original and 30-box sale prices", async () => {
+    const suffix = randomBytes(5).toString("hex");
+    const slug = `boston-merged-${suffix}`;
+    const variants = {
+      sizes: { "9吋": 260 }, defaultSize: "9吋",
+      priceTypes: { "原價": 520, "特價": 260 },
+      flavors: ["P2 草莓", "P5 焦糖"], flavorCount: 1,
+      flavorPrices: { "P2 草莓": 260, "P5 焦糖": 300 },
+      flavorOriginalPrices: { "P2 草莓": 520, "P5 焦糖": 600 },
+    };
+    await env.DB.prepare(`
+      INSERT INTO products (name, slug, description, price, stock, is_active, metadata_json)
+      VALUES ('波士頓派', ?1, '測試', 260, 50, 1, ?2)
+    `).bind(slug, JSON.stringify({ originalPrice: 520, variants })).run();
+
+    for (const [index, [flavor, qty, expected]] of [
+      ["P2 草莓", 1, 520], ["P5 焦糖", 1, 600],
+      ["P2 草莓", 30, 260], ["P5 焦糖", 30, 300],
+    ].entries()) {
+      const cookie = `sensen_guest=boston-merged-${suffix}-${index}`;
+      const response = await SELF.fetch("https://example.com/api/cart/add", {
+        method: "POST",
+        headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie },
+        body: JSON.stringify({ productId: slug, qty, options: { flavor } }),
+      });
+      expect(response.status).toBe(200);
+      const cart = await response.json() as { items: Array<{ priceValue: number; selectedOptions: { flavor: string } }> };
+      expect(cart.items).toHaveLength(1);
+      expect(cart.items[0].priceValue).toBe(expected);
+      expect(cart.items[0].selectedOptions.flavor).toBe(flavor);
+    }
+  });
+
   it("enforces stock in the cart, reserves it at checkout, and restores it once on cancellation", async () => {
     const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
     const slug = `inventory-${suffix}`;

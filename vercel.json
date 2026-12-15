@@ -17,6 +17,16 @@
   ],
   "redirects": [
     {
+      "source": "/頂家彌月/商品/top-house-boston-new",
+      "destination": "/頂家彌月/商品/top-house-boston-classic/",
+      "permanent": true
+    },
+    {
+      "source": "/頂家彌月/商品/top-house-boston-new/",
+      "destination": "/頂家彌月/商品/top-house-boston-classic/",
+      "permanent": true
+    },
+    {
       "source": "/latest-news/article/birthday-cake-2026/",
       "destination": "/產品介紹/生日蛋糕-下方有dm供下載-264/",
       "permanent": true

@@ -19,7 +19,6 @@
   const money = value => `NT$${Number(value || 0).toLocaleString('zh-TW')}`;
   const topHouseOriginalPrices = {
     'top-house-boston-classic': 520,
-    'top-house-boston-new': 600,
     'top-house-pa1-boston-gift': 635,
     'top-house-pa2-boston-gift': 690,
     'top-house-pa3-boston-gift': 685,
@@ -56,8 +55,7 @@
     'top-house-a12-osmanthus-oolong': 580
   };
   const topHouseCardTitles = {
-    'top-house-boston-classic': '波士頓派（經典口味）',
-    'top-house-boston-new': '波士頓派（新品口味）',
+    'top-house-boston-classic': '波士頓派',
     'top-house-pa1-boston-gift': 'PA1 波士頓派禮盒',
     'top-house-pa2-boston-gift': 'PA2 波士頓派禮盒',
     'top-house-pa3-boston-gift': 'PA3 波士頓派禮盒',
@@ -128,9 +126,9 @@
       .filter(([size, images]) => size && images.length));
   };
   const productOriginalPrice = product => Number(product.originalPrice || product.priceOriginal || topHouseOriginalPrices[product.id] || 0);
-  const priceMarkup = (product, value, showSale = true) => {
+  const priceMarkup = (product, value, showSale = true, originalPrice = productOriginalPrice(product)) => {
     const amount = Number(value || 0);
-    const original = productOriginalPrice(product);
+    const original = Number(originalPrice || 0);
     if (original > amount && amount > 0) {
       return showSale
         ? `<span class="product-detail-original-price">原價 ${money(original)}</span><strong class="product-detail-sale-price">特價 ${money(amount)}</strong>`
@@ -432,6 +430,10 @@
     const flavorPrices = product.variants?.flavorPrices && typeof product.variants.flavorPrices === 'object' && !Array.isArray(product.variants.flavorPrices)
       ? product.variants.flavorPrices
       : {};
+    const flavorOriginalPrices = product.variants?.flavorOriginalPrices && typeof product.variants.flavorOriginalPrices === 'object' && !Array.isArray(product.variants.flavorOriginalPrices)
+      ? product.variants.flavorOriginalPrices
+      : {};
+    const selectedOriginalPrice = () => Number(flavorOriginalPrices[selectedFlavor()] || productOriginalPrice(product));
     const selectedPrice = () => {
       const flavorKey = selectedFlavor();
       const flavorPrice = Number(flavorPrices[flavorKey] ?? (selectedFlavors.length === 1 ? flavorPrices[selectedFlavors[0]] : NaN));
@@ -442,7 +444,7 @@
           || product.priceValue
           || 0);
     };
-    const hasSalePrice = () => isTopHouseDetail && productOriginalPrice(product) > selectedPrice() && selectedPrice() > 0;
+    const hasSalePrice = () => isTopHouseDetail && selectedOriginalPrice() > selectedPrice() && selectedPrice() > 0;
     let showSale = !isTopHouseDetail;
     const hasRequiredFlavors = () => flavorCount <= 1 || selectedFlavors.length === flavorCount;
     const stock = Math.max(0, Number(product.quantity || 0));
@@ -474,7 +476,7 @@
     const purchaseMarkup = isCakeDetail && !hasDirectCart
       ? '<div class="cake-product-purchase"><button class="product-order-info-button cake-add-cart" type="button" data-product-order-info>訂購資訊</button></div>'
       : `<div class="cake-product-purchase"><div class="cake-quantity-control" aria-label="選擇數量"><button type="button" data-cake-quantity-change="-1"${inStock() ? '' : ' disabled'} aria-label="減少數量">−</button><output data-cake-quantity aria-live="polite">1</output><button type="button" data-cake-quantity-change="1"${inStock() ? '' : ' disabled'} aria-label="增加數量">＋</button></div><button class="cake-add-cart" type="button" data-product-detail-add-cart${inStock() ? '' : ' disabled'}>${purchaseLabel}</button></div><p class="product-detail-purchase-message" data-product-detail-message role="status"></p>`;
-    section.innerHTML = `${flavorMarkup}${sizeMarkup}<p class="product-detail-price" data-product-detail-price>${priceMarkup(product, selectedPrice(), showSale)}</p><p class="product-detail-stock${stock <= 0 ? ' is-sold-out' : ''}" data-product-detail-stock>${stock <= 0 ? '目前已售罄' : `目前庫存：${stock} 件`}</p>${saleToggleMarkup}${purchaseMarkup}`;
+    section.innerHTML = `${flavorMarkup}${sizeMarkup}<p class="product-detail-price" data-product-detail-price>${priceMarkup(product, selectedPrice(), showSale, selectedOriginalPrice())}</p><p class="product-detail-stock${stock <= 0 ? ' is-sold-out' : ''}" data-product-detail-stock>${stock <= 0 ? '目前已售罄' : `目前庫存：${stock} 件`}</p>${saleToggleMarkup}${purchaseMarkup}`;
     insertPurchase(section);
 
     const updateVariant = () => {
@@ -483,7 +485,7 @@
       if (hasSalePrice()) showSale = currentQuantity >= 30;
       else showSale = false;
       const priceElement = section.querySelector('[data-product-detail-price]');
-      if (priceElement) priceElement.innerHTML = priceMarkup(product, selectedPrice(), showSale);
+      if (priceElement) priceElement.innerHTML = priceMarkup(product, selectedPrice(), showSale, selectedOriginalPrice());
       const saleToggle = section.querySelector('[data-product-sale-toggle]');
       if (saleToggle) {
         saleToggle.hidden = !hasSalePrice();

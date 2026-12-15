@@ -4,7 +4,7 @@
     'top-house-pa1-boston-gift', 'top-house-pa2-boston-gift',
     'top-house-c1-big-bear', 'top-house-c3-big-bear', 'top-house-c4-big-bear',
     'top-house-l2-country-cheese', 'top-house-l3-country-cheese',
-    'top-house-boston-classic', 'top-house-boston-new'
+    'top-house-boston-classic'
   ]);
   const formatPrice = value => {
     const amount = Number(value || 0);
@@ -53,9 +53,16 @@
         // 頂家彌月分類卡片維持顯示原價；詳細頁與購物車會依數量套用特價。
         const value = id.startsWith('top-house-') ? (product.originalPrice || productDefaultPrice(product)) : productDefaultPrice(product);
         const price = card.querySelector('.cake-product-price');
-        if (price) price.textContent = updatedTopHouseSpecialIds.has(id) && Number(product.originalPrice) > Number(product.priceValue)
-          ? `原價 ${formatPrice(product.originalPrice)}｜滿30盒特價 ${formatPrice(product.priceValue)}`
-          : formatPrice(value);
+        if (price) {
+          const originalPrices = Object.values(product.variants?.flavorOriginalPrices || {}).map(Number).filter(Number.isFinite);
+          const salePrices = Object.values(product.variants?.flavorPrices || {}).map(Number).filter(Number.isFinite);
+          const range = values => values.length ? `${formatPrice(Math.min(...values))}～${formatPrice(Math.max(...values)).replace(/^NT\$/, '')}` : '';
+          price.textContent = id === 'top-house-boston-classic' && originalPrices.length && salePrices.length
+            ? `原價 ${range(originalPrices)}｜滿30盒特價 ${range(salePrices)}`
+            : updatedTopHouseSpecialIds.has(id) && Number(product.originalPrice) > Number(product.priceValue)
+              ? `原價 ${formatPrice(product.originalPrice)}｜滿30盒特價 ${formatPrice(product.priceValue)}`
+              : formatPrice(value);
+        }
         const title = card.querySelector('.top-house-product-title');
         if (title) title.textContent = String(product.title || '商品');
         const description = card.querySelector('.top-house-product-description');

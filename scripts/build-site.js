@@ -20,8 +20,8 @@ const WORDPRESS_EXPORT_FILES = [
 ];
 const MISSING_URLS_FILE = path.join(ROOT, ".firecrawl", "missing-urls.txt");
 const SITE_CSS_URL = "/assets/site.css?v=20261215-mixed-gift";
-const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-thumbnail-csp-1";
-const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-mixed-gift-pairing-1";
+const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-boston-merge-1";
+const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-merge-1";
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
 const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261028-member-autosave-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
@@ -83,6 +83,7 @@ Sitemap: ${SOURCE_ORIGIN}/sitemap.xml
 `;
 const RETIRED_CONTENT_PATHS = new Set([
   "/cart",
+  "/頂家彌月/商品/top-house-boston-new",
   "/product-item/codex-excel-test",
   "/product-item/rose-salt-assorted-egg-yolk-gift",
   "/product-item/rose-salt-red-bean-egg-yolk-gift",
@@ -309,6 +310,7 @@ const RETIRED_CONTENT_PATHS = new Set([
 // These IDs are legacy/test records that were intentionally deleted or merged
 // in D1. Do not recreate their static detail pages from older local exports.
 const RETIRED_PRODUCT_IDS = new Set([
+  "top-house-boston-new",
   "codex-excel-test",
   "rose-salt-assorted-egg-yolk-gift",
   "rose-salt-date-egg-yolk-gift",
@@ -387,8 +389,7 @@ const LONG_CAKE_NAPOLEON_PRODUCTS = [
 ];
 
 const TOP_HOUSE_CARD_DETAILS = new Map([
-  ["top-house-boston-classic", { title: "波士頓派（經典口味）", description: "9吋波士頓鮮奶派", originalPrice: 520 }],
-  ["top-house-boston-new", { title: "波士頓派（新品口味）", description: "P5 焦糖、P6 雙倍可可、P7 檸檬", originalPrice: 600 }],
+  ["top-house-boston-classic", { title: "波士頓派", description: "9吋鮮奶派｜經典 P2 草莓、P3 藍莓、P4 香草；新品 P5 焦糖、P6 雙倍可可、P7 檸檬", originalPrice: 520, priceLabel: "原價 NT$520～600｜滿30盒特價 NT$260～300" }],
   ["top-house-pa1-boston-gift", { title: "PA1 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、油飯8兩x1、紅蛋x2", originalPrice: 635 }],
   ["top-house-pa2-boston-gift", { title: "PA2 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、小檸檬x1、KT蛋糕x1、手工餅乾x1", originalPrice: 690 }],
   ["top-house-pa3-boston-gift", { title: "PA3 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、草莓大福x3", originalPrice: 685 }],
@@ -445,7 +446,7 @@ const TOP_HOUSE_UPDATED_SPECIAL_IDS = new Set([
   "top-house-pa1-boston-gift", "top-house-pa2-boston-gift",
   "top-house-c1-big-bear", "top-house-c3-big-bear", "top-house-c4-big-bear",
   "top-house-l2-country-cheese", "top-house-l3-country-cheese",
-  "top-house-boston-classic", "top-house-boston-new",
+  "top-house-boston-classic",
 ]);
 
 function topHouseProductCardMarkup([title, image, price, id], className = "", description = "", withPurchase = false) {
@@ -454,9 +455,9 @@ function topHouseProductCardMarkup([title, image, price, id], className = "", de
   const displayTitle = details.title || title;
   const displayDescription = details.description || description;
   const originalPrice = Number(details.originalPrice || price);
-  const priceLabel = TOP_HOUSE_UPDATED_SPECIAL_IDS.has(id) && originalPrice > Number(price)
+  const priceLabel = details.priceLabel || (TOP_HOUSE_UPDATED_SPECIAL_IDS.has(id) && originalPrice > Number(price)
     ? `原價 ${formatProductPrice(originalPrice)}｜滿30盒特價 ${formatProductPrice(price)}`
-    : formatProductPrice(originalPrice);
+    : formatProductPrice(originalPrice));
   const priceMarkup = `<span class="cake-product-price top-house-product-price">${escapeHtml(priceLabel)}</span>`;
   const descriptionMarkup = displayDescription ? `<span class="cake-product-description top-house-product-description">${escapeHtml(displayDescription)}</span>` : "";
   const purchaseMarkup = withPurchase ? topHousePurchaseMarkup(id) : "";
@@ -553,8 +554,7 @@ function pairingContent() {
       <span class="pairing-rule" aria-hidden="true"></span>
     </article>`).join("");
   const bostonCards = [
-    topHouseProductCardMarkup(["波士頓派（經典口味）", "poston-cream-pie-1.png", 260, "top-house-boston-classic"], "pairing-product pairing-boston"),
-    topHouseProductCardMarkup(["波士頓派（新品口味）", "poston-cream-pie-1.png", 300, "top-house-boston-new"], "pairing-product pairing-boston"),
+    topHouseProductCardMarkup(["波士頓派", "poston-cream-pie-1.png", 260, "top-house-boston-classic"], "pairing-product pairing-boston"),
   ];
   const productCards = [...bostonCards, ...PAIRING_PRODUCTS.map(([title, image, note, price, id]) => topHouseProductCardMarkup([title, image, price, id], note ? "pairing-product has-note" : "pairing-product"))].join("");
   return `<section class="pairing-page">
@@ -2540,8 +2540,7 @@ const BIG_BEAR_STYLES = [["cheese.jpg", "波士頓派禮盒"], ["single-piece.jp
 // excluded from the storefront category renderer, while still getting the same
 // card/detail route behavior as online-store products.
 const TOP_HOUSE_PRODUCT_RECORDS = [
-  ["波士頓派（經典口味）", "poston-cream-pie-1.png", 260, "top-house-boston-classic"],
-  ["波士頓派（新品口味）", "poston-cream-pie-1.png", 300, "top-house-boston-new"],
+  ["波士頓派", "poston-cream-pie-1.png", 260, "top-house-boston-classic"],
   ...BOSTON_GIFTS.map(([image, title, description, price, id]) => [title, image, price, id]),
   ...BIG_BEAR_GIFTS.map(([image, title, description, price, id]) => [title, image, price, id]),
   ...COUNTRY_CHEESE_GIFTS.map(([image, title, description, price, id]) => [title, image, price, id]),
@@ -2733,7 +2732,7 @@ function productDetailDataAttributes(localPath) {
 
 function topHouseHeroVariantForPath(localPath) {
   const id = String(localPath || "").split("/").filter(Boolean).pop() || "";
-  if (id === "top-house-boston-classic" || id === "top-house-boston-new" || /^top-house-pa\d+-boston-gift$/.test(id)) return "boston";
+  if (id === "top-house-boston-classic" || /^top-house-pa\d+-boston-gift$/.test(id)) return "boston";
   if (/^top-house-[bc]\d+-(?:big|little)-bear$/.test(id)) return "bear";
   if (/^top-house-l\d+-country-cheese$/.test(id)) return "country";
   if (/^top-house-k\d+-(?:creme-brulee|pistachio-marble|cheesecake|light-cheesecake|belgian-chocolate|lemon-cheesecake)$/.test(id)) return "round-pie";
