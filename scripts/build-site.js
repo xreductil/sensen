@@ -20,7 +20,7 @@ const WORDPRESS_EXPORT_FILES = [
 ];
 const MISSING_URLS_FILE = path.join(ROOT, ".firecrawl", "missing-urls.txt");
 const SITE_CSS_URL = "/assets/site.css?v=20261215-mixed-gift";
-const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-boston-merge-1";
+const STOREFRONT_PRODUCTS_SCRIPT_URL = "/assets/storefront-products.js?v=20261215-original-price-cards-1";
 const PRODUCT_DETAIL_SCRIPT_URL = "/assets/product-detail-purchase.js?v=20261215-boston-merge-1";
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
 const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261028-member-autosave-1";
@@ -389,7 +389,7 @@ const LONG_CAKE_NAPOLEON_PRODUCTS = [
 ];
 
 const TOP_HOUSE_CARD_DETAILS = new Map([
-  ["top-house-boston-classic", { title: "波士頓派", description: "9吋鮮奶派｜經典 P2 草莓、P3 藍莓、P4 香草；新品 P5 焦糖、P6 雙倍可可、P7 檸檬", originalPrice: 520, priceLabel: "原價 NT$520～600｜滿30盒特價 NT$260～300" }],
+  ["top-house-boston-classic", { title: "波士頓派", description: "9吋鮮奶派｜經典 P2 草莓、P3 藍莓、P4 香草；新品 P5 焦糖、P6 雙倍可可、P7 檸檬", originalPrice: 520, priceLabel: "原價 NT$520～600" }],
   ["top-house-pa1-boston-gift", { title: "PA1 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、油飯8兩x1、紅蛋x2", originalPrice: 635 }],
   ["top-house-pa2-boston-gift", { title: "PA2 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、小檸檬x1、KT蛋糕x1、手工餅乾x1", originalPrice: 690 }],
   ["top-house-pa3-boston-gift", { title: "PA3 波士頓派禮盒", description: "9吋波士頓派（經典口味）x1、草莓大福x3", originalPrice: 685 }],
@@ -456,7 +456,7 @@ function topHouseProductCardMarkup([title, image, price, id], className = "", de
   const displayDescription = details.description || description;
   const originalPrice = Number(details.originalPrice || price);
   const priceLabel = details.priceLabel || (TOP_HOUSE_UPDATED_SPECIAL_IDS.has(id) && originalPrice > Number(price)
-    ? `原價 ${formatProductPrice(originalPrice)}｜滿30盒特價 ${formatProductPrice(price)}`
+    ? `原價 ${formatProductPrice(originalPrice)}`
     : formatProductPrice(originalPrice));
   const priceMarkup = `<span class="cake-product-price top-house-product-price">${escapeHtml(priceLabel)}</span>`;
   const descriptionMarkup = displayDescription ? `<span class="cake-product-description top-house-product-description">${escapeHtml(displayDescription)}</span>` : "";

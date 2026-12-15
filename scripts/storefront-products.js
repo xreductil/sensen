@@ -55,12 +55,11 @@
         const price = card.querySelector('.cake-product-price');
         if (price) {
           const originalPrices = Object.values(product.variants?.flavorOriginalPrices || {}).map(Number).filter(Number.isFinite);
-          const salePrices = Object.values(product.variants?.flavorPrices || {}).map(Number).filter(Number.isFinite);
           const range = values => values.length ? `${formatPrice(Math.min(...values))}～${formatPrice(Math.max(...values)).replace(/^NT\$/, '')}` : '';
-          price.textContent = id === 'top-house-boston-classic' && originalPrices.length && salePrices.length
-            ? `原價 ${range(originalPrices)}｜滿30盒特價 ${range(salePrices)}`
+          price.textContent = id === 'top-house-boston-classic' && originalPrices.length
+            ? `原價 ${range(originalPrices)}`
             : updatedTopHouseSpecialIds.has(id) && Number(product.originalPrice) > Number(product.priceValue)
-              ? `原價 ${formatPrice(product.originalPrice)}｜滿30盒特價 ${formatPrice(product.priceValue)}`
+              ? `原價 ${formatPrice(product.originalPrice)}`
               : formatPrice(value);
         }
         const title = card.querySelector('.top-house-product-title');
