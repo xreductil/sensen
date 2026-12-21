@@ -1,5 +1,5 @@
 import { next } from '@vercel/functions';
-import productPaths from './seo-product-paths.mjs';
+import productPaths from './seo-product-paths.js';
 
 const staticProducts = new Set(productPaths);
 const apiOrigin = 'https://sensen-api.jinfeng8605.workers.dev';

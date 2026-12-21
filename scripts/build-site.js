@@ -1394,7 +1394,7 @@ ${body}
   const productPaths = [...urls]
     .map((url) => decodeURIComponent(new URL(url).pathname).replace(/\/+$/, ""))
     .filter((url) => url.startsWith("/product-item/"));
-  fs.writeFileSync(path.join(ROOT, "seo-product-paths.mjs"), `export default ${JSON.stringify(productPaths, null, 2)};\n`);
+  fs.writeFileSync(path.join(ROOT, "seo-product-paths.js"), `module.exports = ${JSON.stringify(productPaths, null, 2)};\n`);
   console.log(`Wrote sitemap.xml with ${urls.size} URLs`);
 }
 
@@ -4315,6 +4315,13 @@ function syncStaticSnapshotContent() {
         .replace(/\n{4,}/g, "\n\n");
     }
     let updated = replaceSnapshotSection(snapshot, page.sectionClass, page.content);
+    if (page.localPath === "/常見問題") {
+      const inlineSource = page.content.match(/<script>([\s\S]*?)<\/script>/i)?.[1]?.trim();
+      if (inlineSource) {
+        const digest = crypto.createHash("sha256").update(inlineSource).digest("hex").slice(0, 20);
+        updated = updated.replaceAll(`<script src="/assets/inline/${digest}.js"></script>`, "");
+      }
+    }
     if (page.localPath === BIRTHDAY_CAKE_PATH) {
       updated = updated.replace(/<script(?:\s[^>]*)?>[\s\S]*?toggleCakeProducts[\s\S]*?<\/script>/g, "");
       updated = updated.replace(/<script id="cake-load-more-script">[\s\S]*?<\/script>/g, "");

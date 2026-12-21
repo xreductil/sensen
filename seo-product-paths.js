@@ -1,4 +1,4 @@
-export default [
+module.exports = [
   "/product-item/long-cake-black-forest",
   "/product-item/long-cake-chocolate-napoleon",
   "/product-item/long-cake-honey-cake",
