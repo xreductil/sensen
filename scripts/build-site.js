@@ -4320,6 +4320,7 @@ function syncStaticSnapshotContent() {
       if (inlineSource) {
         const digest = crypto.createHash("sha256").update(inlineSource).digest("hex").slice(0, 20);
         updated = updated.replaceAll(`<script src="/assets/inline/${digest}.js"></script>`, "");
+        updated = updated.replace(/\n{3,}(?=  <\/main>)/g, "\n\n");
       }
     }
     if (page.localPath === BIRTHDAY_CAKE_PATH) {
