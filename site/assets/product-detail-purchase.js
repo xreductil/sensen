@@ -17,6 +17,37 @@
     .toLowerCase();
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const money = value => `NT$${Number(value || 0).toLocaleString('zh-TW')}`;
+  const updateProductStructuredData = product => {
+    const optionPrices = Object.values(product.priceOptions || {}).map(Number).filter(value => Number.isFinite(value) && value > 0);
+    const price = Number(product.priceValue) > 0 ? Number(product.priceValue) : Math.min(...optionPrices);
+    const image = (Array.isArray(product.images) && product.images[0]) || product.img || '';
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      '@id': window.location.origin + window.location.pathname + '#product',
+      name: String(product.title || '').trim(),
+      url: window.location.origin + window.location.pathname,
+      ...(String(product.desc || '').trim() ? { description: String(product.desc).trim() } : {}),
+      ...(image ? { image: new URL(image, window.location.origin).href } : {}),
+      ...(Number.isFinite(price) && price > 0 ? { offers: {
+        '@type': 'Offer',
+        priceCurrency: 'TWD',
+        price: price.toFixed(2),
+        availability: Number(product.quantity || 0) > 0
+          ? 'https://schema.org/InStock'
+          : 'https://schema.org/OutOfStock',
+        url: window.location.origin + window.location.pathname
+      } } : {})
+    };
+    let script = document.querySelector('script[data-product-structured-data]');
+    if (!script) {
+      script = document.createElement('script');
+      script.type = 'application/ld+json';
+      script.dataset.productStructuredData = '';
+      document.head.appendChild(script);
+    }
+    script.textContent = JSON.stringify(schema).replace(/</g, '\\u003c');
+  };
   const topHouseOriginalPrices = {
     'top-house-boston-classic': 520,
     'top-house-pa1-boston-gift': 635,
@@ -328,9 +359,9 @@
     const heroTitleElement = productPage.querySelector('[data-product-hero-title]');
     const isLongCakeDetail = productPage.classList.contains('long-cake-product-page') || productPage.classList.contains('top-house-hero-long-cake');
     const isBirthdayCakeDetail = !isTopHouseDetail && (productPage.classList.contains('birthday-cake-product-page') || String(product.cat || '').trim() === '生日蛋糕');
-    const topHouseHeroTitle = heroTitleElement?.dataset.topHouseHeroTitle || heroTitleElement?.textContent.trim();
     productPage.classList.toggle('birthday-cake-product-page', isCakeDetail && isBirthdayCakeDetail);
-    setText(heroTitleElement, productPage.classList.contains('souvenir-product-page') ? '伴手禮' : isBirthdayCakeDetail ? '生日蛋糕' : isLongCakeDetail ? '長條蛋糕' : isTopHouseDetail ? topHouseHeroTitle : apiTitle, '商品');
+    setText(heroTitleElement, apiTitle, '商品');
+    updateProductStructuredData(product);
     if (!isLongCakeDetail && !isBirthdayCakeDetail) setText(productPage.querySelector('[data-product-hero-category]'), String(product.cat || '').trim() || '產品介紹');
     setText(productPage.querySelector('[data-product-description-value]'), product.desc, '尚未提供商品說明。');
     updateSpec(['商品尺寸', '蛋糕吋數', '規格'], productSizeText(product));

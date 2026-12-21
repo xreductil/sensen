@@ -30,7 +30,8 @@ const BOSTON_FLAVOR_PRODUCT_IDS = new Set([
 ]);
 const isBostonFlavorProductPath = localPath => [...BOSTON_FLAVOR_PRODUCT_IDS].some(id => localPath.includes(`/${id}`));
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
-const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261028-member-autosave-1";
+const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261217-order-review-1";
+const CHECKOUT_CSS_URL = "/assets/checkout.css?v=20261217-order-review-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
 const EXTRA_MARKDOWN_PAGES = [
   ["https://www.sensen.com.tw/latest-news/森森吐司/", "latest-detail-1.md"],
@@ -1390,6 +1391,10 @@ ${body}
 </urlset>
 `;
   fs.writeFileSync(path.join(OUT_DIR, "sitemap.xml"), xml);
+  const productPaths = [...urls]
+    .map((url) => decodeURIComponent(new URL(url).pathname).replace(/\/+$/, ""))
+    .filter((url) => url.startsWith("/product-item/"));
+  fs.writeFileSync(path.join(ROOT, "seo-product-paths.mjs"), `export default ${JSON.stringify(productPaths, null, 2)};\n`);
   console.log(`Wrote sitemap.xml with ${urls.size} URLs`);
 }
 
@@ -1754,10 +1759,14 @@ function structuredDataForPage({ title, pathLabel, canonical, description, isHom
   graph.push(organization, website, webpage);
 
   if (isProduct) {
-    const productId = typeof productIdForDetailPath === "function" ? productIdForDetailPath(localPath) : "";
-    const topHouseRecord = productId && typeof TOP_HOUSE_PRODUCT_BY_ID !== "undefined" ? TOP_HOUSE_PRODUCT_BY_ID.get(productId) : null;
-    // Product fields are loaded from D1 after the shell reaches the browser.
-    // Do not publish a stale JSON-LD product snapshot from local files.
+    graph.push({
+      "@type": "Product",
+      "@id": `${canonical}#product`,
+      name: pageName,
+      description,
+      url: canonical,
+    });
+    // Price, availability and current images come from D1 in the browser.
   } else if (/^\/(?:最新消息|latest-news)\//i.test(localPath)) {
     graph.push({
       "@type": "Article",
@@ -1780,14 +1789,19 @@ function structuredDataForPage({ title, pathLabel, canonical, description, isHom
     });
   }
 
-  const segments = localPath.split("/").filter(Boolean);
   const breadcrumbItems = [{ "@type": "ListItem", position: 1, name: "首頁", item: `${SOURCE_ORIGIN}/` }];
-  let accumulatedPath = "";
-  segments.forEach((segment, index) => {
-    accumulatedPath += `/${segment}`;
-    const name = index === segments.length - 1 ? pageName : decodeURIComponent(segment);
-    breadcrumbItems.push({ "@type": "ListItem", position: index + 2, name, item: `${SOURCE_ORIGIN}${encodeURI(accumulatedPath)}/` });
-  });
+  const segments = localPath.split("/").filter(Boolean);
+  if (localPath.startsWith("/product-item/") && segments.length === 2) {
+    breadcrumbItems.push({ "@type": "ListItem", position: 2, name: "產品介紹", item: `${SOURCE_ORIGIN}/${encodeURI("產品介紹")}/` });
+    breadcrumbItems.push({ "@type": "ListItem", position: 3, name: pageName, item: canonical });
+  } else {
+    let accumulatedPath = "";
+    segments.forEach((segment, index) => {
+      accumulatedPath += `/${segment}`;
+      const name = index === segments.length - 1 ? pageName : decodeURIComponent(segment);
+      breadcrumbItems.push({ "@type": "ListItem", position: index + 2, name, item: `${SOURCE_ORIGIN}${encodeURI(accumulatedPath)}/` });
+    });
+  }
   graph.push({ "@type": "BreadcrumbList", "@id": `${canonical}#breadcrumb`, itemListElement: breadcrumbItems });
   return jsonLdScript({ "@context": "https://schema.org", "@graph": graph });
 }
@@ -1803,7 +1817,7 @@ function normalizeHeadingStructure(content, localPath) {
 }
 
 function layout({ title, pathLabel, content, isHome = false, isAbout = false, isEmeraldLysk = false, isCakeProduct = false, isBeanTartProduct = false, isSouvenirProduct = false, isLongCakeProduct = false, isTopHouseProduct = false, heroCategoryLabel = "所有蛋糕, 生日蛋糕", hasBrandedHero = false, heroSource = "/images/headtitle-bg2.jpg", showHero = true }) {
-  const checkoutStyle = pathLabel === "/checkout" ? '<link rel="stylesheet" href="/assets/checkout.css">' : "";
+  const checkoutStyle = pathLabel === "/checkout" ? `<link rel="stylesheet" href="${CHECKOUT_CSS_URL}">` : "";
   const normalizedPath = pathLabel === "/" ? "/" : `/${String(pathLabel || "").replace(/^\/+|\/+$/g, "")}/`;
   const canonical = `${SOURCE_ORIGIN}${encodeURI(normalizedPath)}`;
   const description = seoDescription(title, normalizedPath.replace(/\/$/, "") || "/", isHome);
@@ -1947,7 +1961,7 @@ function layout({ title, pathLabel, content, isHome = false, isAbout = false, is
     : escapeHtml(heroTitle);
   const hero = isHome || !showHero ? "" : (isEmeraldLysk || isCakeProduct || isBeanTartProduct || isSouvenirProduct || isTopHouseProduct)
     ? `<section class="page-hero product-detail-hero${isBeanTartProduct ? " bean-tart-hero" : ""}${isBirthdayCakeProduct ? " birthday-cake-product-hero" : ""}${isLongCakeProduct ? " long-cake-product-hero" : ""}${isTopHouseProduct ? " top-house-product-hero" : ""}">
-      <div class="hero-banner"><div class="image-slot"><span>頁首背景圖片</span></div><div class="hero-banner-title"><h1 data-product-hero-title${isTopHouseProduct ? ` data-top-house-hero-title="${escapeAttr(topHouseHeroTitleForPath(pathLabel))}"` : ""}>${isBeanTartProduct || isSouvenirProduct ? "伴手禮" : isBirthdayCakeProduct ? "生日蛋糕" : isLongCakeProduct ? "長條蛋糕" : isTopHouseProduct ? topHouseHeroTitleForPath(pathLabel) : "商品資料載入中…"}</h1>${isBeanTartProduct || isSouvenirProduct || isBirthdayCakeProduct || isLongCakeProduct || isTopHouseProduct ? '' : '<p data-product-hero-category>產品介紹</p>'}</div></div>
+      <div class="hero-banner"><div class="image-slot"><span>頁首背景圖片</span></div><div class="hero-banner-title"><h1 data-product-hero-title${isTopHouseProduct ? ` data-top-house-hero-title="${escapeAttr(topHouseHeroTitleForPath(pathLabel))}"` : ""}>${escapeHtml(productDetailTitleForPath(pathLabel) === "商品" ? String(title).replace(/\s+[–|-]\s+森森點心坊\s*$/i, "") : productDetailTitleForPath(pathLabel))}</h1>${isBeanTartProduct || isSouvenirProduct || isBirthdayCakeProduct || isLongCakeProduct || isTopHouseProduct ? '' : '<p data-product-hero-category>產品介紹</p>'}</div></div>
     </section>`
     : `<section class="page-hero${hasBrandedHero ? " about-hero" : ""}">
       <div class="hero-banner">${heroImage}<div class="hero-banner-title"><p>${escapeHtml(pathLabel)}</p><h1>${heroTitleHtml}</h1></div></div>
@@ -2694,6 +2708,14 @@ function productDetailTitleForPath(localPath) {
   return cake?.title || "商品";
 }
 
+function productHeadingForPath(localPath, html = "") {
+  const mapped = productDetailTitleForPath(localPath);
+  if (mapped !== "商品") return mapped;
+  const pageTitle = decodeEntities((String(html).match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "")
+    .replace(/\s+[–|-]\s+森森點心坊\s*$/i, "").trim();
+  return pageTitle || "商品";
+}
+
 function productFallbackForPath(localPath) {
   const productId = productIdForDetailPath(localPath);
   const record = productId ? TOP_HOUSE_PRODUCT_BY_ID.get(productId) : null;
@@ -2860,7 +2882,7 @@ function customerPageContent(route = "login") {
   const loginHidden = isDashboard ? " hidden" : "";
   const appHidden = isDashboard ? "" : " hidden";
   const authContent = isRegister
-    ? `<section class="account-login-card"><h1><span></span>註冊會員</h1><form class="account-form" data-account-register><label><span>姓名 <b>*</b></span><input name="name" required autocomplete="name" placeholder="請輸入姓名"></label><label><span>電子信箱 <b>*</b></span><input name="email" type="email" required autocomplete="email" placeholder="請輸入電子信箱"></label><label><span>電話</span><input name="phone" type="tel" autocomplete="tel" placeholder="請輸入電話"></label><label><span>密碼 <b>*</b></span><div class="password-field"><input name="password" type="password" minlength="12" required autocomplete="new-password" placeholder="請輸入密碼"><button class="password-toggle" type="button" data-password-toggle aria-label="顯示密碼" aria-pressed="false" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div></label><label class="account-consent"><input name="termsAccepted" type="checkbox" value="true" required><span>我同意網站<a href="/%e9%9a%b1%e7%A7%81%e6%ac%8a%e6%a2%9d%e6%ac%be/">隱私權政策</a></span></label><div class="account-auth-actions"><button class="save-btn" type="submit">註冊</button></div><p class="account-auth-switch">已經有會員帳號？ <a data-login-link href="/customer/admin/">登入</a></p></form></section>`
+    ? `<section class="account-login-card"><h1><span></span>註冊會員</h1><form class="account-form" data-account-register><label><span>姓名 <b>*</b></span><input name="name" required autocomplete="name" placeholder="請輸入姓名"></label><label><span>電子信箱 <b>*</b></span><input name="email" type="email" required autocomplete="email" placeholder="請輸入電子信箱"></label><label><span>電話</span><input name="phone" type="tel" autocomplete="tel" placeholder="請輸入電話"></label><p>送出後請到信箱開啟驗證連結，再設定密碼。</p><label class="account-consent"><input name="termsAccepted" type="checkbox" value="true" required><span>我同意網站<a href="/%e9%9a%b1%e7%A7%81%e6%ac%8a%e6%a2%9d%e6%ac%be/">隱私權政策</a></span></label><div class="account-auth-actions"><button class="save-btn" type="submit">註冊</button></div><p class="account-auth-switch">已經有會員帳號？ <a data-login-link href="/customer/admin/">登入</a></p></form></section>`
     : `<section class="account-login-card"><h1><span></span>會員登入</h1><form class="account-form" data-account-login><label><span>帳號或電子信箱 <b>*</b></span><input name="login" type="text" required autocomplete="username" placeholder="請輸入帳號或電子信箱"></label><label><span>密碼 <b>*</b></span><div class="password-field"><input name="password" type="password" required autocomplete="current-password" placeholder="請輸入密碼"><button class="password-toggle" type="button" data-password-toggle aria-label="顯示密碼" aria-pressed="false" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div></label><div class="account-auth-actions"><button class="save-btn" type="submit">登入</button><div class="account-auth-divider"><span>或</span></div><a class="line-login-button" data-line-login href="/api/auth/line/start"><span aria-hidden="true">LINE</span>使用 LINE 快速登入</a></div><p class="account-auth-switch">還沒有會員帳號？ <a data-register-link href="/customer/admin/register/">註冊</a></p></form></section>`;
   return `<section class="account-shell" data-store-account data-account-route="${route}">
     <div class="account-layout">
@@ -2893,20 +2915,28 @@ function customerPageContent(route = "login") {
       </div>
     </div>
   </section>
-  <script>${accountScript()}</script>`;
+  <script>${accountScript()}</script><script src="/assets/account-security.js"></script>`;
+}
+
+function securityPageContent() {
+  return `<section class="store-page"><div class="store-page-card" data-security-page><p class="eyebrow">SENSEN BAKERY</p><h1>帳號安全</h1><form class="account-form"></form><p data-security-message role="status"></p><a href="/customer/admin/">返回會員登入</a></div></section><script src="/assets/account-security.js"></script>`;
 }
 
 function checkoutPageContent() {
   return `<section class="checkout-hero"><div class="checkout-hero-inner"><p class="eyebrow">SENSEN BAKERY</p><h1>Checkout</h1><p>完成森森點心坊的訂單。</p></div></section>
     <section class="checkout-layout" data-checkout-page>
+    <div class="checkout-edit-step" data-checkout-edit-step>
+    <div class="checkout-layout-grid">
       <div class="checkout-main">
         <section class="checkout-details-panel"><p class="eyebrow">ORDER INFORMATION</p><h2>Your Details</h2><div class="checkout-form-grid">
           <label class="checkout-field">姓名 *<input data-checkout-name autocomplete="name" required placeholder="請輸入姓名"></label><label class="checkout-field">電子信箱 *<input data-checkout-email type="email" autocomplete="email" required placeholder="請輸入電子信箱"></label><label class="checkout-field">聯絡電話 *<input data-checkout-phone type="tel" autocomplete="tel" required placeholder="請輸入聯絡電話"></label><label class="checkout-field">物流方式 *<select data-checkout-shipping><option value="pickup">門市自取（免運）</option><option value="frozen">冷藏宅配（依商品類別與數量計算）</option></select></label><label class="checkout-field checkout-field-wide">國家／地區 *<select data-checkout-country><option>Taiwan</option></select></label><div class="checkout-pickup-fields checkout-field-wide" data-checkout-pickup-fields><label class="checkout-field">取貨門市 *<select data-checkout-pickup-store required><option value="">請選擇取貨門市</option><option value="文龍店">文龍店</option><option value="新富店">新富店</option><option value="澄和店">澄和店</option><option value="博愛店">博愛店</option></select></label><label class="checkout-field">取貨時間 *<select data-checkout-pickup-time required><option value="">請選擇取貨時間</option><option value="13:00">13:00</option><option value="13:30">13:30</option><option value="14:00">14:00</option><option value="14:30">14:30</option><option value="15:00">15:00</option><option value="15:30">15:30</option><option value="16:00">16:00</option><option value="16:30">16:30</option><option value="17:00">17:00</option><option value="17:30">17:30</option><option value="18:00">18:00</option></select></label></div>
           <label class="checkout-field checkout-field-wide">地址<input data-checkout-address autocomplete="street-address" placeholder="請輸入地址"></label><div class="checkout-delivery-fields checkout-field-wide" data-checkout-delivery-fields hidden><label class="checkout-field">縣市／區域<input data-checkout-city autocomplete="address-level2" placeholder="例如：台北市"></label><label class="checkout-field">郵遞區號<input data-checkout-zip autocomplete="postal-code" placeholder="郵遞區號"></label></div>
           <label class="checkout-field checkout-field-wide">給店家的備註<textarea data-checkout-note rows="4" placeholder="例如：蛋糕牌文字、配送提醒"></textarea></label>
-        </div><p class="checkout-account-hint">需要修改姓名、地址或電話？請返回會員中心的 Account Details / Addresses 更新。</p><p class="checkout-form-message" data-checkout-submit-message role="status"></p><button class="checkout-submit checkout-submit-mobile" type="button" data-checkout-submit>前往結帳</button></section>
+        </div><p class="checkout-account-hint">需要修改姓名、地址或電話？請返回會員中心的 Account Details / Addresses 更新。</p><p class="checkout-form-message" data-checkout-submit-message role="status"></p><button class="checkout-submit checkout-submit-mobile" type="button" data-checkout-submit>檢視並確認訂單</button></section>
       </div>
-      <aside class="checkout-sidebar"><section class="checkout-order-card"><div class="checkout-card-heading"><h2>Your Order</h2><button class="checkout-edit-cart" type="button" data-checkout-cart-trigger aria-controls="sensen-cart-drawer" aria-expanded="false">✎ 編輯購物車</button></div><div class="checkout-coupon"><input data-checkout-coupon type="text" placeholder="優惠碼" autocomplete="off"><button type="button" data-checkout-apply-coupon>套用優惠碼</button></div><p class="checkout-form-message" data-checkout-quote-message role="status"></p><div class="checkout-items" data-checkout-items><p>正在讀取購物車內容…</p></div><div class="checkout-pickup-card"><span class="checkout-calendar" aria-hidden="true">▣</span><div><span>取貨／配送日期</span><strong data-checkout-pickup-label>請稍候…</strong></div><input data-checkout-pickup type="date" required aria-label="取貨／配送日期"></div><div class="checkout-summary"><div><span>商品小計</span><strong data-checkout-subtotal>$0.00</strong></div><div><span>運費</span><strong data-checkout-shipping-fee>$0.00</strong></div><div data-checkout-discount-row hidden><span>折扣</span><strong data-checkout-discount>-$0.00</strong></div><div class="checkout-total"><span>Total</span><strong data-checkout-total>$0.00</strong></div></div><section class="checkout-payment-note"><h3>Payment</h3><strong>Secure payment</strong><p>付款資料由金流服務商處理，森森點心坊不會儲存信用卡敏感資料。</p></section><p class="checkout-form-message" data-checkout-submit-message-secondary role="status"></p><button class="checkout-submit" type="button" data-checkout-submit>前往結帳</button><button class="checkout-back" type="button" data-checkout-cart-trigger aria-controls="sensen-cart-drawer" aria-expanded="false">返回購物車</button></section></aside>
+      <aside class="checkout-sidebar"><section class="checkout-order-card"><div class="checkout-card-heading"><h2>Your Order</h2><button class="checkout-edit-cart" type="button" data-checkout-cart-trigger aria-controls="sensen-cart-drawer" aria-expanded="false">✎ 編輯購物車</button></div><div class="checkout-coupon"><input data-checkout-coupon type="text" placeholder="優惠碼" autocomplete="off"><button type="button" data-checkout-apply-coupon>套用優惠碼</button></div><p class="checkout-form-message" data-checkout-quote-message role="status"></p><div class="checkout-items" data-checkout-items><p>正在讀取購物車內容…</p></div><div class="checkout-pickup-card"><span class="checkout-calendar" aria-hidden="true">▣</span><div><span>取貨／配送日期</span><strong data-checkout-pickup-label>請稍候…</strong></div><input data-checkout-pickup type="date" required aria-label="取貨／配送日期"></div><div class="checkout-summary"><div><span>商品小計</span><strong data-checkout-subtotal>$0.00</strong></div><div><span>運費</span><strong data-checkout-shipping-fee>$0.00</strong></div><div data-checkout-discount-row hidden><span>折扣</span><strong data-checkout-discount>-$0.00</strong></div><div class="checkout-total"><span>Total</span><strong data-checkout-total>$0.00</strong></div></div><p class="checkout-form-message" data-checkout-submit-message-secondary role="status"></p><button class="checkout-submit" type="button" data-checkout-submit>檢視並確認訂單</button><button class="checkout-back" type="button" data-checkout-cart-trigger aria-controls="sensen-cart-drawer" aria-expanded="false">返回購物車</button></section></aside>
+    </div></div>
+    <section class="checkout-review" data-checkout-review hidden aria-labelledby="checkout-review-title" tabindex="-1"><div class="checkout-review-card"><p class="eyebrow">ORDER REVIEW</p><h2 id="checkout-review-title">確認訂單</h2><p class="checkout-review-intro">請確認商品、金額與取貨／配送資料，確認後將前往 LINE Pay 付款。</p><div class="checkout-review-block"><h3>訂購商品</h3><div class="checkout-review-items" data-checkout-review-items></div></div><div class="checkout-review-block"><h3>取貨／配送資料</h3><dl class="checkout-review-details" data-checkout-review-details></dl></div><div class="checkout-review-block"><h3>金額明細</h3><div class="checkout-review-summary" data-checkout-review-summary></div></div><p class="checkout-form-message" data-checkout-review-message role="status"></p><div class="checkout-review-actions"><button class="checkout-back" type="button" data-checkout-edit>返回修改</button><button class="checkout-submit" type="button" data-checkout-confirm>確認訂單並前往 LINE Pay</button></div></div></section>
     </section>${checkoutPageScript()}`;
 }
 
@@ -2943,7 +2973,7 @@ function accountScript() {
     if (authParams.get("line_error")) showMessage(lineLoginError[authParams.get("line_error")] || "LINE 登入失敗，請稍後再試。", true);
     document.querySelectorAll("[data-password-toggle]").forEach(toggle => { const input = toggle.closest(".password-field")?.querySelector("input"); if (!input) return; toggle.addEventListener("click", () => { const visible = input.type === "password"; input.type = visible ? "text" : "password"; toggle.setAttribute("aria-pressed", String(visible)); const label = visible ? "隱藏密碼" : "顯示密碼"; toggle.setAttribute("aria-label", label); toggle.title = label; }); });
     loginForm?.addEventListener("submit", async event => { event.preventDefault(); const form = new FormData(event.currentTarget), button = event.currentTarget.querySelector("button[type=submit]"); button.disabled = true; button.textContent = "登入中…"; showMessage(""); try { await api("/api/login", { method: "POST", body: JSON.stringify({ login: String(form.get("login") || "").trim(), password: form.get("password") }) }); window.location.assign(returnTo); } catch (error) { showMessage(readableError(error, "登入服務暫時無法使用，請稍後再試。"), true); button.disabled = false; button.textContent = "登入"; } });
-    registerForm?.addEventListener("submit", async event => { event.preventDefault(); const form = new FormData(event.currentTarget), button = event.currentTarget.querySelector("button[type=submit]"); button.disabled = true; button.textContent = "註冊中…"; showMessage(""); try { const registration = await api("/api/register", { method: "POST", body: JSON.stringify(Object.fromEntries(form)) }); if (registration.registered === false) { showMessage(registration.message || "若資料符合註冊條件，系統將提供下一步指示。", false); button.disabled = false; button.textContent = "註冊"; return; } window.location.assign(returnTo); } catch (error) { showMessage(readableError(error, "註冊服務暫時無法使用，請稍後再試。"), true); button.disabled = false; button.textContent = "註冊"; } });
+    registerForm?.addEventListener("submit", async event => { event.preventDefault(); const form = new FormData(event.currentTarget), button = event.currentTarget.querySelector("button[type=submit]"); button.disabled = true; button.textContent = "註冊中…"; showMessage(""); try { const registration = await api("/api/register", { method: "POST", body: JSON.stringify(Object.fromEntries(form)) }); showMessage(registration.message || "請查看信箱中的驗證連結。", false); button.disabled = false; button.textContent = "註冊"; } catch (error) { showMessage(readableError(error, "註冊服務暫時無法使用，請稍後再試。"), true); button.disabled = false; button.textContent = "註冊"; } });
     profileForm?.addEventListener("submit", async event => { event.preventDefault(); try { const data = await api("/api/me", { method: "PUT", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); showMessage("會員資料已更新。"); user = data.user; document.querySelector("[data-user-name]").textContent = user.name || "會員"; document.querySelector("[data-sidebar-user]").textContent = user.name || "會員您好"; } catch (error) { showMessage(readableError(error, "會員資料更新失敗，請稍後再試。"), true); } });
     addressForm?.addEventListener("submit", async event => { event.preventDefault(); try { await api("/api/address", { method: "PUT", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); showMessage("收件地址已更新。"); } catch (error) { showMessage(readableError(error, "收件地址更新失敗，請稍後再試。"), true); } });
     const switchTab = tab => { document.querySelectorAll("[data-account-tab]").forEach(item => item.classList.toggle("active", item.dataset.accountTab === tab)); document.querySelectorAll("[data-account-section]").forEach(section => { section.hidden = section.dataset.accountSection !== tab; }); const labels = { overview: "帳戶總覽", profile: "會員資料", address: "收件地址", orders: "我的訂單", points: "紅利點數" }; document.querySelector("[data-account-title]").textContent = labels[tab] || labels.overview; };
@@ -4241,16 +4271,20 @@ function syncCustomerAccountSnapshots() {
     { localPath: "/customer/admin", route: "login", title: "會員登入 – 森森點心坊" },
     { localPath: "/customer/admin/register", route: "register", title: "會員註冊 – 森森點心坊" },
     { localPath: "/customer/admin/backup", route: "dashboard", title: "會員中心 – 森森點心坊" },
+    { localPath: "/customer/admin/security", route: "security", title: "帳號安全 – 森森點心坊" },
   ];
   for (const page of pages) {
     const filePath = htmlFileForLocalPath(page.localPath);
     ensureDir(filePath);
-    fs.writeFileSync(filePath, layout({
+    const html = layout({
       title: page.title,
       pathLabel: page.localPath,
-      content: normalizeHeadingStructure(customerPageContent(page.route), page.localPath),
+      content: page.route === "security" ? securityPageContent() : normalizeHeadingStructure(customerPageContent(page.route), page.localPath),
       showHero: false,
-    }));
+    });
+    fs.writeFileSync(filePath, page.route === "security"
+      ? html.replace('<meta name="robots" content="noindex, nofollow">', '<meta name="robots" content="noindex, nofollow">\n  <meta name="referrer" content="no-referrer">')
+      : html);
   }
 }
 
@@ -4512,7 +4546,7 @@ function syncProductDetailSnapshot() {
         updated = replaceProductSection(updated, productDetailShell({ localPath, kind }));
       }
       if (isSouvenirPage) {
-        updated = updated.replace(/(<div class="hero-banner-title"><h1)[^>]*>[\s\S]*?<\/h1>(?:<p[^>]*>[\s\S]*?<\/p>)?(?:<img[^>]*class="souvenir-hero-icon"[^>]*>)?<\/div>/, (_, prefix) => `${prefix} data-product-hero-title>伴手禮</h1></div>`);
+        updated = updated.replace(/(<div class="hero-banner-title"><h1)[^>]*>[\s\S]*?<\/h1>(?:<p[^>]*>[\s\S]*?<\/p>)?(?:<img[^>]*class="souvenir-hero-icon"[^>]*>)?<\/div>/, (_, prefix) => `${prefix} data-product-hero-title>${escapeHtml(productHeadingForPath(localPath, html))}</h1></div>`);
         if (!updated.includes("souvenir-detail-icon")) {
           updated = updated.replace(/(<section class="emerald-product-page[^>]*>)/, `$1\n    <div class="souvenir-detail-icon" aria-hidden="true"><img src="/images/icon-cupcake.webp" alt=""></div>`);
         }
@@ -4524,7 +4558,7 @@ function syncProductDetailSnapshot() {
         if (isBirthdayCakePage && !updated.includes("birthday-cake-product-hero")) {
           updated = updated.replace('<section class="page-hero product-detail-hero"', '<section class="page-hero product-detail-hero birthday-cake-product-hero"');
         }
-        const productTitle = isBirthdayCakePage ? "生日蛋糕" : isLongCakePage ? "長條蛋糕" : escapeHtml(productDetailTitleForPath(localPath));
+        const productTitle = escapeHtml(productHeadingForPath(localPath, html));
         const categoryMarkup = isBirthdayCakePage || isLongCakePage ? "" : "<p data-product-hero-category>產品介紹</p>";
         updated = updated.replace(/(<div class="hero-banner-title"><h1)[^>]*>[\s\S]*?<\/h1>(?:<p[^>]*>[\s\S]*?<\/p>)?(?:<img[^>]*class="souvenir-hero-icon"[^>]*>)?<\/div>/, (_, prefix) => `${prefix} data-product-hero-title>${productTitle}</h1>${categoryMarkup}</div>`);
       }
@@ -4549,7 +4583,7 @@ function syncProductDetailSnapshot() {
     const isLongCakePage = heroVariant === "long-cake";
     const html = fs.readFileSync(filePath, "utf8");
     const heroClass = isLongCakePage ? " long-cake-product-hero" : "";
-    const title = isLongCakePage ? "彌月長條蛋糕" : topHouseHeroTitleForPath(localPath);
+    const title = productDetailTitleForPath(localPath);
     const updated = html
       .replace(/<section class="page-hero product-detail-hero[^"]*"/, `<section class="page-hero product-detail-hero${heroClass} top-house-product-hero"`)
       .replace(/(<div class="hero-banner-title"><h1)[^>]*>[\s\S]*?<\/h1>(?:<p[^>]*>[\s\S]*?<\/p>)?/, (_, prefix) => `${prefix} data-product-hero-title data-top-house-hero-title="${escapeAttr(title)}">${title}</h1>`);
@@ -4577,7 +4611,8 @@ function syncCartScriptUrls() {
     const html = fs.readFileSync(filePath, 'utf8');
     const updated = html
       .replace(/\/assets\/cart-drawer\.js(?:\?[^"']*)?/g, CART_DRAWER_SCRIPT_URL)
-      .replace(/\/assets\/checkout-page\.js(?:\?[^"']*)?/g, CHECKOUT_SCRIPT_URL);
+      .replace(/\/assets\/checkout-page\.js(?:\?[^"']*)?/g, CHECKOUT_SCRIPT_URL)
+      .replace(/\/assets\/checkout\.css(?:\?[^"']*)?/g, CHECKOUT_CSS_URL);
     if (updated !== html) fs.writeFileSync(filePath, updated);
   }
 }
@@ -4643,6 +4678,7 @@ function main() {
     fs.copyFileSync(path.join(__dirname, "home-news.js"), path.join(OUT_DIR, "assets", "home-news.js"));
     fs.copyFileSync(path.join(__dirname, "latest-news.js"), path.join(OUT_DIR, "assets", "latest-news.js"));
     fs.copyFileSync(path.join(__dirname, "latest-news-article.js"), path.join(OUT_DIR, "assets", "latest-news-article.js"));
+    fs.copyFileSync(path.join(__dirname, "account-security.js"), path.join(OUT_DIR, "assets", "account-security.js"));
     const faviconSource = path.join(IMAGE_DATA_DIR, "sensen-favicon.jpg");
     if (fs.existsSync(faviconSource)) {
       fs.copyFileSync(faviconSource, path.join(OUT_DIR, "assets", "images", "sensen-favicon.jpg"));
@@ -4739,6 +4775,7 @@ function main() {
   fs.copyFileSync(path.join(__dirname, "home-news.js"), path.join(OUT_DIR, "assets", "home-news.js"));
   fs.copyFileSync(path.join(__dirname, "latest-news.js"), path.join(OUT_DIR, "assets", "latest-news.js"));
   fs.copyFileSync(path.join(__dirname, "latest-news-article.js"), path.join(OUT_DIR, "assets", "latest-news-article.js"));
+    fs.copyFileSync(path.join(__dirname, "account-security.js"), path.join(OUT_DIR, "assets", "account-security.js"));
   if (fs.existsSync(IMAGE_DATA_DIR)) {
     fs.cpSync(IMAGE_DATA_DIR, path.join(OUT_DIR, "assets", "images"), { recursive: true });
   }

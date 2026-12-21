@@ -3,6 +3,13 @@ const GUEST_COOKIE = "sensen_guest";
 const SESSION_COOKIE = "sensen_session";
 const VERCEL_EMAIL_ENDPOINT = "https://sensen-three.vercel.app/api/send-email";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const GUEST_CART_TTL_SECONDS = 90 * 24 * 60 * 60;
+const GUEST_COOKIE_PATTERN = /^v1\.[0-9a-f]{64}$/;
+const PASSWORD_SALT_PREFIX = "v2$";
+const PASSWORD_LEGACY_ITERATIONS = 100000;
+const PASSWORD_ITERATIONS = 220000;
+const ACCOUNT_SITE_ORIGIN = "https://www.sensen.com.tw";
+const ACCOUNT_TOKEN_TTL_SECONDS = 30 * 60;
 const ALLOWED_CORS_ORIGINS = new Set([
   "https://sensen-three.vercel.app",
   "https://www.sensen.com.tw",
@@ -308,6 +315,7 @@ type UserRow = {
   role: string | null;
   password_salt: string | null;
   password_hash: string | null;
+  email_verified_at?: string | null;
   totp_secret?: string | null;
   totp_enabled?: number | null;
   totp_setup_token_hash?: string | null;
@@ -365,10 +373,32 @@ const awardCompletedOrderPoints = async (env: Env, order: Record<string, unknown
   return result.meta.changes ? { points, orderNumber } : null;
 };
 
-const getGuestId = (request: Request) => {
-  const cookie = request.headers.get("Cookie") || "";
-  const match = cookie.match(/(?:^|;\s*)sensen_guest=([^;]+)/);
-  return match?.[1] || crypto.randomUUID();
+const getGuestId = async (env: Env, request: Request) => {
+  const cookie = getCookie(request, GUEST_COOKIE);
+  if (GUEST_COOKIE_PATTERN.test(cookie)) {
+    const tokenHash = await sha256Hex(cookie);
+    const session = await env.DB.prepare(`
+      SELECT guest_id, expires_at FROM guest_cart_sessions
+      WHERE token_hash = ?1 AND expires_at > unixepoch()
+    `).bind(tokenHash).first<{ guest_id: string; expires_at: number }>();
+    if (session?.guest_id?.startsWith("guest:")) {
+      if (session.expires_at - Math.floor(Date.now() / 1000) < 30 * 24 * 60 * 60) {
+        await env.DB.prepare("UPDATE guest_cart_sessions SET expires_at = unixepoch() + ?1 WHERE token_hash = ?2")
+          .bind(GUEST_CART_TTL_SECONDS, tokenHash).run();
+      }
+      return { id: session.guest_id, cookie };
+    }
+  }
+
+  // Old unsigned cookies cannot prove ownership, including of member:<id> carts.
+  const token = `v1.${randomToken()}`;
+  const tokenHash = await sha256Hex(token);
+  const guestId = `guest:${tokenHash}`;
+  await env.DB.prepare(`
+    INSERT INTO guest_cart_sessions (token_hash, guest_id, expires_at)
+    VALUES (?1, ?2, unixepoch() + ?3)
+  `).bind(tokenHash, guestId, GUEST_CART_TTL_SECONDS).run();
+  return { id: guestId, cookie: token };
 };
 
 const responseHeaders = (request: Request, extra: Record<string, string> = {}) => {
@@ -411,7 +441,7 @@ const json = (request: Request, body: unknown, status = 200, guestId?: string, s
   const headers = new Headers(responseHeaders(request));
   const secureCookie = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   if (guestId) {
-    headers.append("Set-Cookie", `${GUEST_COOKIE}=${encodeURIComponent(guestId)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${secureCookie}`);
+    headers.append("Set-Cookie", `${GUEST_COOKIE}=${encodeURIComponent(guestId)}; Path=/; Max-Age=${GUEST_CART_TTL_SECONDS}; HttpOnly; SameSite=Lax${secureCookie}`);
   }
   if (sessionToken !== undefined) {
     const cookie = sessionToken
@@ -698,6 +728,8 @@ const cleanupScheduledData = async (env: Env) => {
   for (const order of expiredReservations.results) await releaseOrderStock(env, Number(order.id));
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(now),
+    env.DB.prepare("DELETE FROM guest_cart_sessions WHERE expires_at <= ?1").bind(now),
+    env.DB.prepare("DELETE FROM account_action_tokens WHERE expires_at <= ?1 OR consumed_at IS NOT NULL").bind(now),
     env.DB.prepare("DELETE FROM cart_items WHERE updated_at < datetime('now', '-90 days')"),
     env.DB.prepare("DELETE FROM line_login_states WHERE created_at < datetime('now', '-10 minutes')"),
     env.DB.prepare("DELETE FROM admin_mfa_attempts WHERE window_started_at < datetime('now', '-1 day')"),
@@ -943,7 +975,7 @@ const paymentRedirect = (env: Env, orderId: string, result: string) => {
 
 const randomToken = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
 
-const derivePasswordHash = async (password: string, salt: string) => {
+const derivePasswordHash = async (password: string, salt: string, iterations: number) => {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
@@ -952,7 +984,7 @@ const derivePasswordHash = async (password: string, salt: string) => {
     ["deriveBits"],
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations: 100000, hash: "SHA-512" },
+    { name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations, hash: "SHA-512" },
     key,
     512,
   );
@@ -961,15 +993,89 @@ const derivePasswordHash = async (password: string, salt: string) => {
 
 const createPasswordHash = async (password: string) => {
   const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-  return { salt, hash: await derivePasswordHash(password, salt) };
+  return { salt: `${PASSWORD_SALT_PREFIX}${salt}`, hash: await derivePasswordHash(password, salt, PASSWORD_ITERATIONS) };
 };
 
 const verifyPassword = async (password: string, user: UserRow) => {
   if (!user.password_salt || !user.password_hash) return false;
   try {
-    return secureStringEqual(await derivePasswordHash(password, user.password_salt), user.password_hash);
+    const current = user.password_salt.startsWith(PASSWORD_SALT_PREFIX);
+    const salt = current ? user.password_salt.slice(PASSWORD_SALT_PREFIX.length) : user.password_salt;
+    return secureStringEqual(await derivePasswordHash(password, salt, current ? PASSWORD_ITERATIONS : PASSWORD_LEGACY_ITERATIONS), user.password_hash);
   } catch {
     return false;
+  }
+};
+
+const passwordPolicyError = async (password: unknown, privileged = false): Promise<string | null> => {
+  const minimum = privileged ? 12 : 15;
+  if (typeof password !== "string" || password.length < minimum || password.length > 128) {
+    return `密碼長度須介於 ${minimum} 至 128 碼。`;
+  }
+  const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(password)))).toUpperCase();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`https://api.pwnedpasswords.com/range/${digest.slice(0, 5)}`, {
+      headers: { "Add-Padding": "true" }, signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`password range service returned ${response.status}`);
+    const suffix = digest.slice(5);
+    return (await response.text()).split(/\r?\n/).some(line => line.split(":", 1)[0] === suffix && Number(line.split(":")[1]) > 0)
+      ? "此密碼已出現在外洩資料中，請換一組密碼。" : null;
+  } catch {
+    return "密碼安全檢查暫時無法使用，請稍後再試。";
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+type AccountAction = "verify_email" | "change_email" | "reset_password";
+const issueAccountToken = async (env: Env, userId: number, action: AccountAction, targetEmail = "") => {
+  const token = randomToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM account_action_tokens WHERE user_id = ?1 AND action = ?2").bind(userId, action),
+    env.DB.prepare(`INSERT INTO account_action_tokens (token_hash, user_id, action, target_email, expires_at)
+      VALUES (?1, ?2, ?3, ?4, unixepoch() + ?5)`)
+      .bind(await sha256Hex(token), userId, action, targetEmail, ACCOUNT_TOKEN_TTL_SECONDS),
+  ]);
+  return token;
+};
+
+const consumeAccountToken = async (env: Env, token: unknown, action: AccountAction) => {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare(`SELECT user_id, target_email FROM account_action_tokens
+    WHERE token_hash = ?1 AND action = ?2 AND expires_at > unixepoch() AND consumed_at IS NULL`)
+    .bind(tokenHash, action).first<{ user_id: number; target_email: string }>();
+  if (!row) return null;
+  const used = await env.DB.prepare(`UPDATE account_action_tokens SET consumed_at = unixepoch()
+    WHERE token_hash = ?1 AND action = ?2 AND expires_at > unixepoch() AND consumed_at IS NULL`)
+    .bind(tokenHash, action).run();
+  return used.meta.changes ? row : null;
+};
+
+const sendAccountEmail = async (env: Env, action: AccountAction | "email_changed_notice", email: string, token = "", privileged = false) => {
+  if (!emailInternalToken(env)) return false;
+  const url = token ? new URL(privileged ? "/admin/reset-password.html" : "/customer/admin/security/", ACCOUNT_SITE_ORIGIN) : null;
+  if (url) {
+    url.searchParams.set("action", action);
+    url.searchParams.set("token", token);
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(VERCEL_EMAIL_ENDPOINT, {
+      method: "POST", headers: emailRequestHeaders(env),
+      body: JSON.stringify({ type: "account_action", action, email, url: url?.toString() || "" }),
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch (error) {
+    console.error("Account email failed", error instanceof Error ? error.message : String(error));
+    return false;
+  } finally {
+    clearTimeout(timeout);
   }
 };
 
@@ -979,37 +1085,39 @@ const getSessionUser = async (env: Env, request: Request) => {
   const tokenHash = await hashSessionToken(token);
   return env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.phone, u.line_user_id, u.line_display_name, u.line_picture_url, u.line_status_message,
-           u.role, u.password_salt, u.password_hash, s.created_at AS session_created_at
+           u.role, u.password_salt, u.password_hash, u.email_verified_at, u.totp_secret, u.totp_enabled,
+           s.created_at AS session_created_at,
+           s.mfa_verified_at AS session_mfa_verified_at
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.token = ?1
       AND s.expires_at > unixepoch()
-  `).bind(tokenHash).first<UserRow & { session_created_at: string | null }>().then((session) => {
+  `).bind(tokenHash).first<UserRow & { session_created_at: string | null; session_mfa_verified_at: string | null }>().then((session) => {
     if (!session || !isPrivilegedRole(session.role)) return session;
     const createdAt = Date.parse(`${String(session.session_created_at || "").replace(" ", "T")}Z`);
-    return Number.isFinite(createdAt) && createdAt + ADMIN_SESSION_TTL_SECONDS * 1000 > Date.now() ? session : null;
+    return session.session_mfa_verified_at && Number.isFinite(createdAt) && createdAt + ADMIN_SESSION_TTL_SECONDS * 1000 > Date.now() ? session : null;
   });
 };
 
 const cartOwner = async (env: Env, request: Request, knownUser?: UserRow | null) => {
-  const browserId = getGuestId(request);
+  const browser = await getGuestId(env, request);
   const user = knownUser === undefined ? await getSessionUser(env, request) : knownUser;
-  if (!user) return { id: browserId, browserId };
+  if (!user) return { id: browser.id, browserId: browser.cookie };
   const id = `member:${user.id}`;
-  if (browserId !== id) {
+  if (browser.id !== id) {
     await env.DB.batch([
       env.DB.prepare(`
         INSERT INTO cart_items (guest_id, product_id, variant_key, selected_options_json, quantity)
         SELECT ?1, product_id, variant_key, selected_options_json, quantity
         FROM cart_items WHERE guest_id = ?2
-        ON CONFLICT (guest_id, product_id, variant_key)
+        ON CONFLICT
         DO UPDATE SET quantity = MIN(99, cart_items.quantity + excluded.quantity),
           updated_at = CURRENT_TIMESTAMP
-      `).bind(id, browserId),
-      env.DB.prepare("DELETE FROM cart_items WHERE guest_id = ?1").bind(browserId),
+      `).bind(id, browser.id),
+      env.DB.prepare("DELETE FROM cart_items WHERE guest_id = ?1").bind(browser.id),
     ]);
   }
-  return { id, browserId };
+  return { id, browserId: browser.cookie };
 };
 
 const publicUser = (user: UserRow) => ({
@@ -1959,13 +2067,16 @@ export default {
           state,
           scope: config.scope,
           nonce,
-          prompt: "consent",
           bot_prompt: "aggressive",
         }).toString();
-        const response = Response.redirect(authorizationUrl.toString(), 302);
-        response.headers.set("Cache-Control", "no-store, max-age=0");
-        response.headers.append("Set-Cookie", lineStateCookieHeader(request, state));
-        return response;
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: authorizationUrl.toString(),
+            "Cache-Control": "no-store, max-age=0",
+            "Set-Cookie": lineStateCookieHeader(request, state),
+          },
+        });
       }
 
       if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
@@ -3073,33 +3184,89 @@ export default {
         if (!(await allowRateLimit(env, request, "register", 5, 15 * 60))) {
           return noStoreJson(request, { error: "註冊嘗試次數過多，請稍後再試。" }, 429);
         }
-        const sessionUser = await getSessionUser(env, request);
+        if (!emailInternalToken(env)) return noStoreJson(request, { error: "帳號郵件服務尚未設定。" }, 503);
         const email = strictEmailInput(body.email);
-        const password = body.password;
         const name = strictTextFromBody(body, "name", email?.split("@")[0] || "Customer", 120, true);
         const phone = strictTextFromBody(body, "phone", undefined, 50);
-        if (!email || typeof password !== "string" || password.length < 12 || password.length > 128 || !name || phone === null) {
-          return json(request, { error: "請填寫有效的 Email 與至少 12 碼密碼。" }, 400);
+        if (!email || !name || phone === null) {
+          return json(request, { error: "請填寫有效的姓名與電子信箱。" }, 400);
         }
-        const existing = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 LIMIT 1").bind(email).first<{ id: number }>();
-        if (existing) {
-          return noStoreJson(request, {
-            ok: true,
-            registered: false,
-            message: "若資料符合註冊條件，系統將提供下一步指示。",
-          }, 200);
+        if (!(await allowRateLimit(env, request, "register-email", 5, 60 * 60, email))) {
+          return noStoreJson(request, { error: "請稍後再試。" }, 429);
         }
+        const existing = await env.DB.prepare("SELECT id, email_verified_at, password_hash FROM users WHERE lower(email) = ?1 LIMIT 1")
+          .bind(email).first<{ id: number; email_verified_at: string | null; password_hash: string | null }>();
+        let userId = existing?.id;
+        if (!existing) {
+          const inserted = await env.DB.prepare(`INSERT INTO users (name, email, phone, password_salt, password_hash, email_verified_at)
+            VALUES (?1, ?2, ?3, NULL, NULL, NULL)`).bind(name, email, phone).run();
+          userId = Number(inserted.meta.last_row_id);
+        }
+        if (userId && !existing?.email_verified_at && !existing?.password_hash) {
+          const token = await issueAccountToken(env, userId, "verify_email", email);
+          if (!(await sendAccountEmail(env, "verify_email", email, token))) {
+            console.error("Registration verification email was not delivered");
+          }
+        }
+        return noStoreJson(request, { ok: true, message: "若資料符合註冊條件，請查看信箱中的驗證連結。" }, 202);
+      }
 
-        const credentials = await createPasswordHash(password);
-        const inserted = await env.DB.prepare(`
-          INSERT INTO users (name, email, phone, password_salt, password_hash)
-          VALUES (?1, ?2, ?3, ?4, ?5)
-        `).bind(name, email, phone, credentials.salt, credentials.hash).run();
-        const userId = Number(inserted.meta.last_row_id);
-        const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), userId, sessionExpiresAt("customer")).run();
-        const user = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(userId).first<UserRow>();
-        return json(request, { user: user ? publicUser(user) : null }, 201, undefined, sessionToken);
+      if (url.pathname === "/api/auth/verify-email" && request.method === "POST") {
+        const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "verify-email", 10, 15 * 60))) return noStoreJson(request, { error: "嘗試次數過多。" }, 429);
+        const passwordError = await passwordPolicyError(body.password);
+        if (passwordError) return noStoreJson(request, { error: passwordError }, passwordError.includes("暫時") ? 503 : 400);
+        const action = await consumeAccountToken(env, body.token, "verify_email");
+        if (!action) return noStoreJson(request, { error: "驗證連結已失效，請重新註冊。" }, 400);
+        const credentials = await createPasswordHash(body.password as string);
+        const updated = await env.DB.prepare(`UPDATE users SET password_salt = ?1, password_hash = ?2,
+          email_verified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?3 AND lower(email) = ?4 AND email_verified_at IS NULL AND password_hash IS NULL`)
+          .bind(credentials.salt, credentials.hash, action.user_id, action.target_email).run();
+        return updated.meta.changes
+          ? noStoreJson(request, { ok: true, message: "信箱已驗證，請登入。" })
+          : noStoreJson(request, { error: "驗證連結已失效。" }, 400);
+      }
+
+      if (url.pathname === "/api/auth/password-reset/request" && request.method === "POST") {
+        const body = await parseBody(request);
+        const email = strictEmailInput(body.email);
+        if (!email) return noStoreJson(request, { error: "請填寫有效的電子信箱。" }, 400);
+        if (!(await allowRateLimit(env, request, "reset-ip", 5, 15 * 60))
+          || !(await allowRateLimit(env, request, "reset-email", 3, 60 * 60, email))) {
+          return noStoreJson(request, { error: "請稍後再試。" }, 429);
+        }
+        const user = await env.DB.prepare("SELECT id, role FROM users WHERE lower(email) = ?1 AND email_verified_at IS NOT NULL LIMIT 1")
+          .bind(email).first<{ id: number; role: string }>();
+        if (user) {
+          const token = await issueAccountToken(env, user.id, "reset_password", email);
+          if (!(await sendAccountEmail(env, "reset_password", email, token, isPrivilegedRole(user.role)))) {
+            console.error("Password reset email was not delivered");
+          }
+        }
+        return noStoreJson(request, { ok: true, message: "若帳號存在，請查看信箱中的重設連結。" });
+      }
+
+      if (url.pathname === "/api/auth/password-reset/confirm" && request.method === "POST") {
+        const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "reset-confirm", 10, 15 * 60))) return noStoreJson(request, { error: "嘗試次數過多。" }, 429);
+        const record = typeof body.token === "string" && /^[0-9a-f]{64}$/.test(body.token)
+          ? await env.DB.prepare(`SELECT u.role FROM account_action_tokens t JOIN users u ON u.id = t.user_id
+              WHERE t.token_hash = ?1 AND t.action = 'reset_password' AND t.expires_at > unixepoch() AND t.consumed_at IS NULL`)
+            .bind(await sha256Hex(body.token)).first<{ role: string }>() : null;
+        if (!record) return noStoreJson(request, { error: "重設連結已失效。" }, 400);
+        const passwordError = await passwordPolicyError(body.password, isPrivilegedRole(record.role));
+        if (passwordError) return noStoreJson(request, { error: passwordError }, passwordError.includes("暫時") ? 503 : 400);
+        const action = await consumeAccountToken(env, body.token, "reset_password");
+        if (!action) return noStoreJson(request, { error: "重設連結已失效。" }, 400);
+        const credentials = await createPasswordHash(body.password as string);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE users SET password_salt = ?1, password_hash = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3 AND lower(email) = ?4")
+            .bind(credentials.salt, credentials.hash, action.user_id, action.target_email),
+          env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(action.user_id),
+          env.DB.prepare("DELETE FROM account_action_tokens WHERE user_id = ?1 AND action != 'reset_password'").bind(action.user_id),
+        ]);
+        return noStoreJson(request, { ok: true, message: "密碼已更新，請重新登入。" });
       }
 
       if (url.pathname === "/api/login" && request.method === "POST") {
@@ -3115,7 +3282,7 @@ export default {
         }
         const password = typeof body.password === "string" ? body.password : "";
         const user = await env.DB.prepare(`
-          SELECT id, name, email, phone, role, password_salt, password_hash,
+          SELECT id, name, email, phone, role, password_salt, password_hash, email_verified_at,
                  totp_secret, totp_enabled, totp_setup_token_hash, totp_setup_expires_at
           FROM users
           WHERE lower(email) = ?1 OR lower(name) = ?1
@@ -3125,12 +3292,16 @@ export default {
         const accountAllowed = user
           ? await allowRateLimit(env, request, "login-account", 8, 15 * 60, accountRateIdentity)
           : true;
-        if (!accountAllowed) {
+        const distributedAllowed = user
+          ? await allowRateLimit(env, request, "login-account-global", 20, 60 * 60, `user:${user.id}`)
+          : true;
+        if (!accountAllowed || !distributedAllowed) {
           return noStoreJson(request, { error: "登入嘗試次數過多，請 15 分鐘後再試。" }, 429);
         }
         if (!user || !(await verifyPassword(password, user))) {
           return noStoreJson(request, { error: "帳號或密碼錯誤。" }, 401);
         }
+        if (!user.email_verified_at) return noStoreJson(request, { error: "請先完成信箱驗證。" }, 403);
 
         if (isPrivilegedRole(user.role)) {
           const storedTotp = String(user.totp_secret || "").trim();
@@ -3200,9 +3371,18 @@ export default {
             }
           }
         }
+        if (user.password_salt && user.password_hash && !user.password_salt.startsWith(PASSWORD_SALT_PREFIX)) {
+          const upgraded = await createPasswordHash(password);
+          await env.DB.prepare(`
+            UPDATE users SET password_salt = ?1, password_hash = ?2, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?3 AND password_salt = ?4 AND password_hash = ?5
+          `).bind(upgraded.salt, upgraded.hash, user.id, user.password_salt, user.password_hash).run();
+        }
         if (accountRateIdentity) await clearRateLimit(env, "login-account", accountRateIdentity);
+        await clearRateLimit(env, "login-account-global", `user:${user.id}`);
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)").bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role)).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at, mfa_verified_at) VALUES (?1, ?2, ?3, ?4)")
+          .bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role), isPrivilegedRole(user.role) ? new Date().toISOString() : null).run();
         return noStoreJson(request, { user: publicUser(user) }, 200, undefined, sessionToken, user.role);
       }
 
@@ -3217,8 +3397,8 @@ export default {
         if (!user) return json(request, { error: "尚未登入。" }, 401);
         await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
         const sessionToken = randomToken();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)")
-          .bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role)).run();
+        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at, mfa_verified_at) VALUES (?1, ?2, ?3, ?4)")
+          .bind(await hashSessionToken(sessionToken), user.id, sessionExpiresAt(user.role), isPrivilegedRole(user.role) ? new Date().toISOString() : null).run();
         return noStoreJson(request, { ok: true, user: publicUser(user) }, 200, undefined, sessionToken, user.role);
       }
 
@@ -3236,15 +3416,73 @@ export default {
         return json(request, { user: publicUser(user), orderCount: Number(orderCount?.count || 0), address: address || null });
       }
 
+      if (url.pathname === "/api/auth/email-change/request" && request.method === "POST") {
+        const user = await getSessionUser(env, request);
+        if (!user) return noStoreJson(request, { error: "請先登入。" }, 401);
+        const body = await parseBody(request);
+        const newEmail = strictEmailInput(body.email);
+        if (!newEmail || newEmail === user.email) return noStoreJson(request, { error: "請填寫新的有效信箱。" }, 400);
+        if (!(await allowRateLimit(env, request, "email-change-user", 5, 15 * 60, `user:${user.id}`))) {
+          return noStoreJson(request, { error: "嘗試次數過多。" }, 429);
+        }
+        if (!user.password_hash || !(await verifyPassword(String(body.currentPassword || ""), user))) {
+          return noStoreJson(request, { error: "目前密碼錯誤；LINE 帳號請聯絡店家變更信箱。" }, 403);
+        }
+        if (isPrivilegedRole(user.role)) {
+          const secret = await decryptTotpSecret(env, String(user.totp_secret || ""));
+          if (!(await adminMfaAttemptAllowed(env, user.id)) || !secret || !(await verifyTotp(secret, String(body.totp || "")))) {
+            return noStoreJson(request, { error: "員工驗證碼錯誤或嘗試次數過多。" }, 403);
+          }
+          await clearAdminMfaAttempts(env, user.id);
+        }
+        const duplicate = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 AND id != ?2 LIMIT 1")
+          .bind(newEmail, user.id).first<{ id: number }>();
+        if (duplicate) return noStoreJson(request, { error: "此信箱無法使用。" }, 409);
+        const token = await issueAccountToken(env, user.id, "change_email", newEmail);
+        if (!(await sendAccountEmail(env, "change_email", newEmail, token, isPrivilegedRole(user.role)))) {
+          return noStoreJson(request, { error: "驗證信暫時無法寄送，請稍後再試。" }, 503);
+        }
+        return noStoreJson(request, { ok: true, message: "請至新信箱點擊確認連結。" }, 202);
+      }
+
+      if (url.pathname === "/api/auth/email-change/confirm" && request.method === "POST") {
+        const body = await parseBody(request);
+        if (!(await allowRateLimit(env, request, "email-change-confirm", 10, 15 * 60))) {
+          return noStoreJson(request, { error: "嘗試次數過多。" }, 429);
+        }
+        if (typeof body.token !== "string" || !/^[0-9a-f]{64}$/.test(body.token)) {
+          return noStoreJson(request, { error: "確認連結已失效。" }, 400);
+        }
+        const pending = await env.DB.prepare(`SELECT t.user_id, t.target_email, u.email AS old_email FROM account_action_tokens t
+          JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND t.action = 'change_email'
+          AND t.expires_at > unixepoch() AND t.consumed_at IS NULL`)
+          .bind(await sha256Hex(body.token)).first<{ user_id: number; target_email: string; old_email: string }>();
+        if (!pending) return noStoreJson(request, { error: "確認連結已失效。" }, 400);
+        const duplicate = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 AND id != ?2 LIMIT 1")
+          .bind(pending.target_email, pending.user_id).first<{ id: number }>();
+        if (duplicate) return noStoreJson(request, { error: "此信箱無法使用。" }, 409);
+        const action = await consumeAccountToken(env, body.token, "change_email");
+        if (!action) return noStoreJson(request, { error: "確認連結已失效。" }, 400);
+        const updated = await env.DB.prepare(`UPDATE users SET email = ?1, email_verified_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP WHERE id = ?2 AND NOT EXISTS
+          (SELECT 1 FROM users WHERE lower(email) = ?3 AND id != ?2)`)
+          .bind(action.target_email, action.user_id, action.target_email).run();
+        if (!updated.meta.changes) return noStoreJson(request, { error: "此信箱無法使用。" }, 409);
+        await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(action.user_id).run();
+        await sendAccountEmail(env, "email_changed_notice", pending.old_email);
+        return noStoreJson(request, { ok: true, message: "信箱已更新，請重新登入。" });
+      }
+
       if (url.pathname === "/api/me" && request.method === "PUT") {
         const user = await getSessionUser(env, request);
         if (!user) return json(request, { error: "尚未登入。" }, 401);
         const body = await parseBody(request);
         const email = strictEmailInput(strictTextFromBody(body, "email", user.email || "", 254, true));
         const name = strictTextFromBody(body, "name", user.name || "", 120, true);
-        const phone = strictTextFromBody(body, "phone", undefined, 50);
+        const phone = strictTextFromBody(body, "phone", user.phone || "", 50);
         if (!email || !name || phone === null) return json(request, { error: "會員資料格式錯誤或超過長度限制。" }, 400);
         if (!/^\S+@\S+\.\S+$/.test(email)) return json(request, { error: "請填寫有效的 Email。" }, 400);
+        if (email !== user.email) return noStoreJson(request, { error: "請使用信箱變更驗證流程。" }, 400);
         const duplicate = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 AND id != ?2 LIMIT 1").bind(email, user.id).first<{ id: number }>();
         if (duplicate) return json(request, { error: "此 Email 已被其他會員使用。" }, 409);
         let salt = user.password_salt;
@@ -3253,12 +3491,19 @@ export default {
         if (passwordChangeRequested) {
           const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
           const nextPassword = typeof body.password === "string" ? body.password : "";
-          if (nextPassword.length < 12 || nextPassword.length > 128) {
-            return json(request, { error: "新密碼長度需介於 12 至 128 碼。" }, 400);
-          }
+          if (!(await allowRateLimit(env, request, "password-change-user", 5, 15 * 60, `user:${user.id}`)))
+            return noStoreJson(request, { error: "嘗試次數過多。" }, 429);
           if (!currentPassword || !(await verifyPassword(currentPassword, user))) {
             return json(request, { error: "目前密碼錯誤，無法修改密碼。" }, 403);
           }
+          if (isPrivilegedRole(user.role)) {
+            const secret = await decryptTotpSecret(env, String(user.totp_secret || ""));
+            if (!(await adminMfaAttemptAllowed(env, user.id)) || !secret || !(await verifyTotp(secret, String(body.totp || ""))))
+              return noStoreJson(request, { error: "員工驗證碼錯誤或嘗試次數過多。" }, 403);
+            await clearAdminMfaAttempts(env, user.id);
+          }
+          const passwordError = await passwordPolicyError(nextPassword, isPrivilegedRole(user.role));
+          if (passwordError) return noStoreJson(request, { error: passwordError }, passwordError.includes("暫時") ? 503 : 400);
           const credentials = await createPasswordHash(nextPassword);
           salt = credentials.salt;
           hash = credentials.hash;
@@ -3272,8 +3517,8 @@ export default {
         if (passwordChangeRequested) {
           await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id).run();
           rotatedSessionToken = randomToken();
-          await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)")
-            .bind(await hashSessionToken(rotatedSessionToken), user.id, sessionExpiresAt(user.role)).run();
+          await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at, mfa_verified_at) VALUES (?1, ?2, ?3, ?4)")
+            .bind(await hashSessionToken(rotatedSessionToken), user.id, sessionExpiresAt(user.role), isPrivilegedRole(user.role) ? new Date().toISOString() : null).run();
         }
         const updated = await env.DB.prepare("SELECT id, name, email, phone, role, password_salt, password_hash FROM users WHERE id = ?1").bind(user.id).first<UserRow>();
         return json(request, { user: updated ? publicUser(updated) : null }, 200, undefined, passwordChangeRequested ? rotatedSessionToken : undefined, user.role);

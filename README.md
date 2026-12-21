@@ -35,9 +35,13 @@ ENABLE_LEGACY_BACKEND=true npm run dev
 
 前端服務提供 `site/` 與 `frontend/admin/` 的頁面，並將 `/api/*` 代理給後端；後端服務只提供 API 與 LINE 登入回呼，不再直接提供 HTML 管理介面。
 
-管理員帳號復原僅能透過 `sensen-api/scripts/rotate-admin-password.mjs` 的 break-glass 流程處理。執行前必須設定 `ADMIN_EMAIL`、`BREAK_GLASS_OPERATOR` 與 `BREAK_GLASS_REASON`；腳本只會處理 `role = 'admin'`，撤銷該帳號所有 Session，並將操作寫入 `admin_security_events`。請勿把產生的密碼寫入聊天、日誌或版本庫。
+客戶與員工可從登入頁以電子郵件重設密碼；員工重設後登入仍須通過 MFA。若郵件服務不可用，管理員可透過 `sensen-api/scripts/rotate-admin-password.mjs` 的緊急復原流程處理。執行前必須設定 `ADMIN_EMAIL`、`BREAK_GLASS_OPERATOR` 與 `BREAK_GLASS_REASON`；腳本只會處理 `role = 'admin'`，撤銷該帳號所有 Session，並將操作寫入 `admin_security_events`。請勿把產生的密碼寫入聊天、日誌或版本庫。
 
 Vercel 部署前台時會執行 `npm run build`，並使用 `site/` 作為輸出目錄；設定已寫在 `vercel.json`。`/api/*` 與 `/images/*` 會代理至 Cloudflare Worker；Worker 使用 D1 提供資料 API，使用 R2 提供圖片。正式部署前先執行 `npm run upload-assets` 將 `data/images/` 與後台圖片上傳至 `sensen-images`，再部署 Worker。
+
+部署購物車安全更新時，先在 `sensen-api/` 執行 `npx wrangler d1 migrations apply sensen-db --remote` 建立 `guest_cart_sessions`，再部署 Worker。舊版未驗證的訪客 Cookie 會換新，未登入的舊購物車商品須重新加入；會員購物車仍以登入帳號讀取。
+
+部署帳號安全更新時，同樣先套用 D1 migration `0083_account_security.sql`，再部署 Worker 與 Vercel 前台。此 migration 會將既有帳號的信箱視為已驗證，撤銷所有既有員工 Session，並在角色變更時撤銷該帳號所有 Session；員工需重新以密碼及 MFA 登入。新客戶須點擊 30 分鐘內有效的一次性郵件連結，才可設定密碼。確認 Worker 和 Vercel 均設定相同的 `EMAIL_INTERNAL_TOKEN`，Vercel SMTP 變數已設定，且 Worker 能連線至 `api.pwnedpasswords.com` 進行密碼外洩檢查；若檢查服務無法連線，新密碼設定會暫時拒絕。更新信箱須輸入目前密碼，員工還須輸入 MFA，並點擊新信箱中的確認連結。郵件連結固定指向 `https://www.sensen.com.tw`。
 
 後台圖片上傳會先經 Wrangler `IMAGES` binding 的 Cloudflare Images 解碼與重新編碼，再寫入 R2；設定位於 `sensen-api/wrangler.jsonc`，正式帳號必須啟用可用的 Cloudflare Images／Transformations 服務。若 `IMAGES` binding 未就緒，上傳 API 會回傳 `503`，不會將未處理的原始檔案寫入 R2。
 

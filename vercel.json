@@ -3,6 +3,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "site",
   "installCommand": "npm install",
+  "proxy": {
+    "entrypoint": "proxy.js",
+    "matcher": ["/product-item/:slug*", "/latest-news/article/:path*"]
+  },
   "headers": [
     {
       "source": "/(.*)",
@@ -16,6 +20,36 @@
     }
   ],
   "redirects": [
+    {
+      "source": "/隱私權條件",
+      "destination": "/隱私權條款/",
+      "permanent": true
+    },
+    {
+      "source": "/隱私權條件/",
+      "destination": "/隱私權條款/",
+      "permanent": true
+    },
+    {
+      "source": "/%E9%9A%B1%E7%A7%81%E6%AC%8A%E6%A2%9D%E4%BB%B6",
+      "destination": "/%E9%9A%B1%E7%A7%81%E6%AC%8A%E6%A2%9D%E6%AC%BE/",
+      "permanent": true
+    },
+    {
+      "source": "/%E9%9A%B1%E7%A7%81%E6%AC%8A%E6%A2%9D%E4%BB%B6/",
+      "destination": "/%E9%9A%B1%E7%A7%81%E6%AC%8A%E6%A2%9D%E6%AC%BE/",
+      "permanent": true
+    },
+    {
+      "source": "/product-item/法式蝶蝨酥-1657",
+      "destination": "/product-item/souvenir-palmier-10/",
+      "permanent": true
+    },
+    {
+      "source": "/product-item/法式蝶蝨酥-1657/",
+      "destination": "/product-item/souvenir-palmier-10/",
+      "permanent": true
+    },
     {
       "source": "/%E9%A0%82%E5%AE%B6%E5%BD%8C%E6%9C%88/%E5%95%86%E5%93%81/top-house-boston-new",
       "destination": "/%E9%A0%82%E5%AE%B6%E5%BD%8C%E6%9C%88/%E5%95%86%E5%93%81/top-house-boston-classic/",

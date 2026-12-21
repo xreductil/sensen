@@ -4,25 +4,36 @@ import {
   waitOnExecutionContext,
   SELF,
 } from "cloudflare:test";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { beforeAll, describe, it, expect } from "vitest";
 import { vi } from "vitest";
 import worker from "../src/index";
 
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
-let testRegistrationIp = 10;
+const accountEmails: Array<{ action: string; email: string; url: string }> = [];
+const testPasswordHash = (password: string) => {
+  const salt = randomBytes(16).toString("hex");
+  return { salt: `v2$${salt}`, hash: pbkdf2Sync(password, salt, 220_000, 64, "sha512").toString("hex") };
+};
 
 const createSession = async (name: string, email: string, role = "customer", expiresInSeconds = 3600) => {
-  const user = await env.DB.prepare("INSERT INTO users (name, email, role) VALUES (?1, ?2, ?3) RETURNING id")
+  const user = await env.DB.prepare("INSERT INTO users (name, email, role, email_verified_at) VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP) RETURNING id")
     .bind(name, email, role).first<{ id: number }>();
   const token = randomBytes(32).toString("hex");
   const digest = createHash("sha256").update(token).digest("hex");
-  await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, unixepoch() + ?3)")
-    .bind(digest, user?.id, expiresInSeconds).run();
+  await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at, mfa_verified_at) VALUES (?1, ?2, unixepoch() + ?3, ?4)")
+    .bind(digest, user?.id, expiresInSeconds, role === "customer" ? null : new Date().toISOString()).run();
   return { id: Number(user?.id), cookie: `sensen_session=${token}` };
 };
 
 const sessionCookieFromResponse = (response: Response) => String(response.headers.get("set-cookie") || "").split(";", 1)[0];
+const createGuestCookie = async () => {
+  const response = await SELF.fetch("https://example.com/api/cart");
+  expect(response.status).toBe(200);
+  const cookie = String(response.headers.get("set-cookie") || "").match(/sensen_guest=v1\.[0-9a-f]{64}/)?.[0];
+  expect(cookie).toBeTruthy();
+  return cookie!;
+};
 
 const base32DecodeForTest = (value: string) => {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -56,17 +67,10 @@ const createTestAdmin = async (label: string, totpEnabled = true, setupToken?: s
   const password = `AdminPassword-${suffix}!`;
   const email = `security-admin-${label}-${suffix}@example.com`;
   const secret = "JBSWY3DPEHPK3PXP";
-  const registration = await SELF.fetch("https://example.com/api/register", {
-    method: "POST",
-    headers: {
-      origin: "https://sensen-three.vercel.app",
-      "content-type": "application/json",
-      "x-forwarded-for": `203.0.113.${testRegistrationIp++}`,
-    },
-    body: JSON.stringify({ name: `測試管理員 ${label}`, email, password }),
-  });
-  expect(registration.status).toBe(201);
-  const user = await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 LIMIT 1").bind(email).first<{ id: number }>();
+  const passwordRecord = testPasswordHash(password);
+  const user = await env.DB.prepare(`INSERT INTO users (name, email, role, password_salt, password_hash, email_verified_at)
+    VALUES (?1, ?2, 'admin', ?3, ?4, CURRENT_TIMESTAMP) RETURNING id`)
+    .bind(`測試管理員 ${label}`, email, passwordRecord.salt, passwordRecord.hash).first<{ id: number }>();
   const tokenHash = setupToken ? createHash("sha256").update(setupToken).digest("hex") : null;
   await env.DB.prepare(`
     UPDATE users
@@ -81,9 +85,21 @@ const createTestAdmin = async (label: string, totpEnabled = true, setupToken?: s
 
 describe("sensen-api Worker", () => {
   beforeAll(async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("https://api.pwnedpasswords.com/range/")) return new Response("", { status: 200 });
+      if (url === "https://sensen-three.vercel.app/api/send-email") {
+        const body = JSON.parse(String(init?.body || "{}")) as { action: string; email: string; url: string };
+        accountEmails.push(body);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return realFetch(input, init);
+    };
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT UNIQUE,
         phone TEXT, role TEXT NOT NULL DEFAULT 'customer', password_salt TEXT, password_hash TEXT,
+        email_verified_at TEXT,
         line_user_id TEXT, line_display_name TEXT, line_picture_url TEXT, line_status_message TEXT,
         totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0,
         totp_setup_token_hash TEXT, totp_setup_expires_at TEXT,
@@ -92,7 +108,15 @@ describe("sensen-api Worker", () => {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        expires_at INTEGER
+        expires_at INTEGER, mfa_verified_at TEXT
+      )`).run();
+    await env.DB.prepare(`CREATE TRIGGER IF NOT EXISTS users_role_change_revoke_sessions
+      AFTER UPDATE OF role ON users WHEN OLD.role != NEW.role
+      BEGIN DELETE FROM sessions WHERE user_id = NEW.id; END`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS account_action_tokens (
+        token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, action TEXT NOT NULL,
+        target_email TEXT NOT NULL DEFAULT '', expires_at INTEGER NOT NULL,
+        consumed_at INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_mfa_attempts (
         user_id INTEGER PRIMARY KEY, attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -173,6 +197,10 @@ describe("sensen-api Worker", () => {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (guest_id, product_id, variant_key)
       )`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS guest_cart_sessions (
+        token_hash TEXT PRIMARY KEY, guest_id TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at INTEGER NOT NULL
+      )`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS public_rate_limits (
         rate_key TEXT PRIMARY KEY, request_count INTEGER NOT NULL DEFAULT 0,
         window_started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
@@ -245,7 +273,6 @@ describe("sensen-api Worker", () => {
       headers: {
         "content-type": "application/json",
         origin: "https://sensen-three.vercel.app",
-        cookie: "sensen_guest=cart-add-test-guest",
       },
       body: JSON.stringify({ productId: "cart-add-test-product", qty: 1 }),
     });
@@ -269,13 +296,12 @@ describe("sensen-api Worker", () => {
       VALUES ('綜合禮盒測試', ?1, '測試', 350, 25, 1, ?2)
     `).bind(slug, JSON.stringify({ originalPrice: 350, variants: { sizes, defaultSize: "蝴蝶酥5＋鐵觀音鳳梨酥5" } })).run();
 
-    for (const [index, [size, price]] of Object.entries(sizes).entries()) {
+    for (const [size, price] of Object.entries(sizes)) {
       const response = await SELF.fetch("https://example.com/api/cart/add", {
         method: "POST",
         headers: {
           origin: "https://sensen-three.vercel.app",
           "content-type": "application/json",
-          cookie: `sensen_guest=mixed-gift-${suffix}-${index}`,
         },
         body: JSON.stringify({ productId: slug, qty: 1, options: { size } }),
       });
@@ -301,14 +327,13 @@ describe("sensen-api Worker", () => {
       VALUES ('波士頓派', ?1, '測試', 260, 50, 1, ?2)
     `).bind(slug, JSON.stringify({ originalPrice: 520, variants })).run();
 
-    for (const [index, [flavor, qty, expected]] of [
+    for (const [flavor, qty, expected] of [
       ["P2 草莓", 1, 520], ["P5 焦糖", 1, 600],
       ["P2 草莓", 30, 260], ["P5 焦糖", 30, 300],
-    ].entries()) {
-      const cookie = `sensen_guest=boston-merged-${suffix}-${index}`;
+    ] as Array<[string, number, number]>) {
       const response = await SELF.fetch("https://example.com/api/cart/add", {
         method: "POST",
-        headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie },
+        headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json" },
         body: JSON.stringify({ productId: slug, qty, options: { flavor } }),
       });
       expect(response.status).toBe(200);
@@ -328,7 +353,7 @@ describe("sensen-api Worker", () => {
       VALUES ('庫存連動測試商品', ?1, '測試', 120, 2, 1, '{}')
     `).bind(slug).run();
 
-    const guestCookie = `sensen_guest=inventory-guest-${suffix}`;
+    const guestCookie = await createGuestCookie();
     const overstock = await SELF.fetch("https://example.com/api/cart/add", {
       method: "POST",
       headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: guestCookie },
@@ -363,7 +388,7 @@ describe("sensen-api Worker", () => {
     const reserved = await env.DB.prepare("SELECT stock FROM products WHERE slug = ?1").bind(slug).first<{ stock: number }>();
     expect(Number(reserved?.stock)).toBe(0);
 
-    const otherGuest = `sensen_guest=inventory-other-${suffix}`;
+    const otherGuest = await createGuestCookie();
     const soldOut = await SELF.fetch("https://example.com/api/cart/add", {
       method: "POST",
       headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: otherGuest },
@@ -393,7 +418,7 @@ describe("sensen-api Worker", () => {
     await env.DB.prepare("INSERT INTO products (name, slug, price, stock, is_active, metadata_json) VALUES ('會員購物車商品', ?1, 100, 10, 1, '{}')")
       .bind(slug).run();
     const member = await createSession(`購物車會員 ${suffix}`, `shared-cart-${suffix}@example.com`);
-    const guest = `sensen_guest=browser-${suffix}`;
+    const guest = await createGuestCookie();
     const add = await SELF.fetch("https://example.com/api/cart/add", {
       method: "POST",
       headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: guest },
@@ -402,10 +427,70 @@ describe("sensen-api Worker", () => {
     expect(add.status).toBe(200);
     const merged = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: `${guest}; ${member.cookie}` } });
     expect((await merged.json() as { items: Array<{ qty: number }> }).items[0]?.qty).toBe(2);
-    const otherDevice = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: `sensen_guest=other-${suffix}; ${member.cookie}` } });
+    const otherDevice = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: member.cookie } });
     expect((await otherDevice.json() as { items: Array<{ qty: number }> }).items[0]?.qty).toBe(2);
     const oldGuest = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: guest } });
     expect((await oldGuest.json() as { items: unknown[] }).items).toHaveLength(0);
+  });
+
+  it("rejects forged member cart cookies for guests and during account cart merging", async () => {
+    const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const slug = `cart-owner-${suffix}`;
+    await env.DB.prepare("INSERT INTO products (name, slug, price, stock, is_active, metadata_json) VALUES ('隔離測試商品', ?1, 100, 10, 1, '{}')")
+      .bind(slug).run();
+    const victim = await createSession(`購物車受測會員 ${suffix}`, `cart-victim-${suffix}@example.com`);
+    const other = await createSession(`其他會員 ${suffix}`, `cart-other-${suffix}@example.com`);
+    await env.DB.prepare("INSERT INTO cart_items (guest_id, product_id, quantity) SELECT ?1, id, 2 FROM products WHERE slug = ?2")
+      .bind(`member:${victim.id}`, slug).run();
+
+    const forged = `sensen_guest=member:${victim.id}`;
+    const guestResponse = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: forged } });
+    expect(guestResponse.status).toBe(200);
+    expect((await guestResponse.json() as { items: unknown[] }).items).toHaveLength(0);
+    expect(guestResponse.headers.get("set-cookie")).toMatch(/sensen_guest=v1\.[0-9a-f]{64}/);
+
+    const unissued = await SELF.fetch("https://example.com/api/cart", {
+      headers: { cookie: `sensen_guest=v1.${randomBytes(32).toString("hex")}` },
+    });
+    expect((await unissued.json() as { items: unknown[] }).items).toHaveLength(0);
+    expect(unissued.headers.get("set-cookie")).toMatch(/sensen_guest=v1\.[0-9a-f]{64}/);
+
+    const forgedAdd = await SELF.fetch("https://example.com/api/cart/add", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: forged },
+      body: JSON.stringify({ productId: slug, qty: 1 }),
+    });
+    expect(forgedAdd.status).toBe(200);
+
+    const otherResponse = await SELF.fetch("https://example.com/api/cart", { headers: { cookie: `${forged}; ${other.cookie}` } });
+    expect((await otherResponse.json() as { items: unknown[] }).items).toHaveLength(0);
+    const victimCart = await env.DB.prepare("SELECT quantity FROM cart_items WHERE guest_id = ?1").bind(`member:${victim.id}`).first<{ quantity: number }>();
+    expect(victimCart?.quantity).toBe(2);
+  });
+
+  it("upgrades a legacy password hash after a successful login", async () => {
+    const suffix = randomBytes(5).toString("hex");
+    const email = `legacy-password-${suffix}@example.com`;
+    const password = `LegacyPassword-${suffix}!`;
+    const salt = randomBytes(16).toString("hex");
+    const legacyHash = pbkdf2Sync(password, Buffer.from(salt), 100000, 64, "sha512").toString("hex");
+    await env.DB.prepare("INSERT INTO users (name, email, password_salt, password_hash, email_verified_at) VALUES (?1, ?2, ?3, ?4, CURRENT_TIMESTAMP)")
+      .bind("舊密碼會員", email, salt, legacyHash).run();
+
+    const login = (candidate: string) => SELF.fetch("https://example.com/api/login", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json" },
+      body: JSON.stringify({ login: email, password: candidate }),
+    });
+    expect((await login(`${password}wrong`)).status).toBe(401);
+    const before = await env.DB.prepare("SELECT password_salt FROM users WHERE email = ?1").bind(email).first<{ password_salt: string }>();
+    expect(before?.password_salt).toBe(salt);
+
+    expect((await login(password)).status).toBe(200);
+    const after = await env.DB.prepare("SELECT password_salt, password_hash FROM users WHERE email = ?1").bind(email).first<{ password_salt: string; password_hash: string }>();
+    expect(after?.password_salt).toMatch(/^v2\$[0-9a-f]{32}$/);
+    expect(after?.password_hash).not.toBe(legacyHash);
+    expect((await login(password)).status).toBe(200);
   });
 
   it("requires payment confirmation before fulfillment and reverses earned points on cancellation", async () => {
@@ -459,16 +544,153 @@ describe("sensen-api Worker", () => {
       headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", "x-forwarded-for": "203.0.113.220" },
       body: JSON.stringify({ name: "註冊測試", email, password: `RegisterPassword-${suffix}!` }),
     });
-    expect(first.status).toBe(201);
+    expect(first.status).toBe(202);
     const duplicate = await SELF.fetch("https://example.com/api/register", {
       method: "POST",
       headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json", "x-forwarded-for": "203.0.113.221" },
       body: JSON.stringify({ name: "註冊測試", email, password: `RegisterPassword-${suffix}!` }),
     });
-    expect(duplicate.status).toBe(200);
+    expect(duplicate.status).toBe(202);
     const duplicateBody = await duplicate.text();
-    expect(JSON.parse(duplicateBody)).toMatchObject({ ok: true, registered: false });
+    expect(JSON.parse(duplicateBody)).toMatchObject({ ok: true });
     expect(duplicateBody).not.toContain("已註冊");
+  });
+
+  it("requires one-time email proof before a new customer can set a password or log in", async () => {
+    const suffix = randomBytes(6).toString("hex");
+    const email = `verify-${suffix}@example.com`;
+    const password = `VerifiedPassword-${suffix}!`;
+    const headers = { origin: "https://sensen-three.vercel.app", "content-type": "application/json" };
+    const registered = await SELF.fetch("https://example.com/api/register", {
+      method: "POST", headers, body: JSON.stringify({ name: "驗證會員", email }),
+    });
+    expect(registered.status).toBe(202);
+    expect(registered.headers.get("set-cookie")).toBeNull();
+    const pending = await env.DB.prepare("SELECT password_hash, email_verified_at FROM users WHERE email = ?1")
+      .bind(email).first<{ password_hash: string | null; email_verified_at: string | null }>();
+    expect(pending?.password_hash).toBeNull();
+    expect(pending?.email_verified_at).toBeNull();
+    const mail = accountEmails.findLast(item => item.action === "verify_email" && item.email === email);
+    expect(mail).toBeTruthy();
+    const token = new URL(mail!.url).searchParams.get("token");
+    const compromised = "CompromisedPassword123";
+    const digest = createHash("sha1").update(compromised).digest("hex").toUpperCase();
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes(`/range/${digest.slice(0, 5)}`)
+        ? new Response(`${digest.slice(5)}:42\r\n`, { status: 200 })
+        : baseFetch(input, init);
+    try {
+      const rejected = await SELF.fetch("https://example.com/api/auth/verify-email", {
+        method: "POST", headers, body: JSON.stringify({ token, password: compromised }),
+      });
+      expect(rejected.status).toBe(400);
+    } finally { globalThis.fetch = baseFetch; }
+    const verified = await SELF.fetch("https://example.com/api/auth/verify-email", {
+      method: "POST", headers, body: JSON.stringify({ token, password }),
+    });
+    expect(verified.status).toBe(200);
+    const replay = await SELF.fetch("https://example.com/api/auth/verify-email", {
+      method: "POST", headers, body: JSON.stringify({ token, password }),
+    });
+    expect(replay.status).toBe(400);
+    const login = await SELF.fetch("https://example.com/api/login", {
+      method: "POST", headers, body: JSON.stringify({ login: email, password }),
+    });
+    expect(login.status).toBe(200);
+  });
+
+  it("requires current password and proof of the new email, then revokes sessions", async () => {
+    const suffix = randomBytes(6).toString("hex");
+    const member = await createSession("信箱變更會員", `old-${suffix}@example.com`);
+    const password = `CurrentPassword-${suffix}!`;
+    const newEmail = `new-${suffix}@example.com`;
+    const credentials = testPasswordHash(password);
+    await env.DB.prepare("UPDATE users SET password_salt = ?1, password_hash = ?2 WHERE id = ?3")
+      .bind(credentials.salt, credentials.hash, member.id).run();
+    const headers = { origin: "https://sensen-three.vercel.app", "content-type": "application/json", cookie: member.cookie };
+    const direct = await SELF.fetch("https://example.com/api/me", {
+      method: "PUT", headers, body: JSON.stringify({ email: newEmail, name: "信箱變更會員" }),
+    });
+    expect(direct.status).toBe(400);
+    const wrong = await SELF.fetch("https://example.com/api/auth/email-change/request", {
+      method: "POST", headers, body: JSON.stringify({ email: newEmail, currentPassword: "wrong" }),
+    });
+    expect(wrong.status).toBe(403);
+    const requested = await SELF.fetch("https://example.com/api/auth/email-change/request", {
+      method: "POST", headers, body: JSON.stringify({ email: newEmail, currentPassword: password }),
+    });
+    expect(requested.status).toBe(202);
+    const oldRecord = await env.DB.prepare("SELECT email FROM users WHERE id = ?1").bind(member.id).first<{ email: string }>();
+    expect(oldRecord?.email).toBe(`old-${suffix}@example.com`);
+    const mail = accountEmails.findLast(item => item.action === "change_email" && item.email === newEmail);
+    const token = new URL(mail!.url).searchParams.get("token");
+    const confirmed = await SELF.fetch("https://example.com/api/auth/email-change/confirm", {
+      method: "POST", headers, body: JSON.stringify({ token }),
+    });
+    expect(confirmed.status).toBe(200);
+    expect((await SELF.fetch("https://example.com/api/me", { headers: { cookie: member.cookie } })).status).toBe(401);
+    const updated = await env.DB.prepare("SELECT email FROM users WHERE id = ?1").bind(member.id).first<{ email: string }>();
+    expect(updated?.email).toBe(newEmail);
+  });
+
+  it("resets a password with a single-use link and revokes old sessions", async () => {
+    const suffix = randomBytes(6).toString("hex");
+    const email = `reset-${suffix}@example.com`;
+    const member = await createSession("重設會員", email);
+    const headers = { origin: "https://sensen-three.vercel.app", "content-type": "application/json" };
+    const request = await SELF.fetch("https://example.com/api/auth/password-reset/request", {
+      method: "POST", headers, body: JSON.stringify({ email }),
+    });
+    expect(request.status).toBe(200);
+    const mail = accountEmails.findLast(item => item.action === "reset_password" && item.email === email);
+    const token = new URL(mail!.url).searchParams.get("token");
+    const password = `NewResetPassword-${suffix}!`;
+    const confirmed = await SELF.fetch("https://example.com/api/auth/password-reset/confirm", {
+      method: "POST", headers, body: JSON.stringify({ token, password }),
+    });
+    expect(confirmed.status).toBe(200);
+    expect((await SELF.fetch("https://example.com/api/me", { headers: { cookie: member.cookie } })).status).toBe(401);
+    const replay = await SELF.fetch("https://example.com/api/auth/password-reset/confirm", {
+      method: "POST", headers, body: JSON.stringify({ token, password }),
+    });
+    expect(replay.status).toBe(400);
+  });
+
+  it("does not grant staff access to a customer session after a role change", async () => {
+    const suffix = randomBytes(6).toString("hex");
+    const member = await createSession("升權測試", `promotion-${suffix}@example.com`);
+    await env.DB.prepare("UPDATE users SET role = 'admin' WHERE id = ?1").bind(member.id).run();
+    const response = await SELF.fetch("https://example.com/api/admin/products", { headers: { cookie: member.cookie } });
+    expect(response.status).toBe(403);
+    const remaining = await env.DB.prepare("SELECT COUNT(*) AS count FROM sessions WHERE user_id = ?1")
+      .bind(member.id).first<{ count: number }>();
+    expect(remaining?.count).toBe(0);
+  });
+
+  it("requires staff MFA again to request an email change", async () => {
+    const admin = await createTestAdmin("email-change");
+    const headers = { origin: "https://sensen-three.vercel.app", "content-type": "application/json" };
+    const login = await SELF.fetch("https://example.com/api/login", {
+      method: "POST", headers,
+      body: JSON.stringify({ login: admin.email, password: admin.password, totp: totpForTest(admin.secret) }),
+    });
+    expect(login.status).toBe(200);
+    const newEmail = `updated-${randomBytes(5).toString("hex")}@example.com`;
+    const sessionHeaders = { ...headers, cookie: sessionCookieFromResponse(login) };
+    const withoutMfa = await SELF.fetch("https://example.com/api/auth/email-change/request", {
+      method: "POST", headers: sessionHeaders,
+      body: JSON.stringify({ email: newEmail, currentPassword: admin.password }),
+    });
+    expect(withoutMfa.status).toBe(403);
+    const withMfa = await SELF.fetch("https://example.com/api/auth/email-change/request", {
+      method: "POST", headers: sessionHeaders,
+      body: JSON.stringify({ email: newEmail, currentPassword: admin.password, totp: totpForTest(admin.secret) }),
+    });
+    expect(withMfa.status).toBe(202);
+    const mail = accountEmails.findLast(item => item.action === "change_email" && item.email === newEmail);
+    expect(mail).toBeTruthy();
+    expect(new URL(mail!.url).pathname).toBe("/admin/reset-password.html");
   });
 
   it("rejects malformed cart quantities and spoofed image content", async () => {
@@ -592,18 +814,14 @@ describe("sensen-api Worker", () => {
   it("revokes all existing sessions after a password change", async () => {
     const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
     const oldPassword = `OldPassword-${suffix}!`;
-    const registration = await SELF.fetch("https://example.com/api/register", {
-      method: "POST",
-      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json" },
-      body: JSON.stringify({ name: `密碼會員 ${suffix}`, email: `password-${suffix}@example.com`, password: oldPassword }),
-    });
-    expect(registration.status).toBe(201);
-    const currentCookie = sessionCookieFromResponse(registration);
-    const user = await env.DB.prepare("SELECT id FROM users WHERE email = ?1 LIMIT 1")
-      .bind(`password-${suffix}@example.com`).first<{ id: number }>();
+    const member = await createSession(`密碼會員 ${suffix}`, `password-${suffix}@example.com`);
+    const credentials = testPasswordHash(oldPassword);
+    await env.DB.prepare("UPDATE users SET password_salt = ?1, password_hash = ?2 WHERE id = ?3")
+      .bind(credentials.salt, credentials.hash, member.id).run();
+    const currentCookie = member.cookie;
     const secondToken = randomBytes(32).toString("hex");
     await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, unixepoch() + 3600)")
-      .bind(createHash("sha256").update(secondToken).digest("hex"), user?.id).run();
+      .bind(createHash("sha256").update(secondToken).digest("hex"), member.id).run();
 
     const changed = await SELF.fetch("https://example.com/api/me", {
       method: "PUT",
@@ -762,6 +980,15 @@ describe("sensen-api Worker", () => {
     } finally {
       vi.stubGlobal("fetch", originalFetch);
     }
+  });
+
+  it("starts LINE Login with a state cookie and authorization redirect", async () => {
+    const response = await SELF.fetch("https://example.com/api/auth/line/start?return=%2Fcheckout%2F", { redirect: "manual" });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toContain("https://access.line.me/oauth2/v2.1/authorize?");
+    expect(response.headers.get("location")).toContain("redirect_uri=https%3A%2F%2Fexample.com%2Fapi%2Fauth%2Fline%2Fcallback");
+    expect(response.headers.get("set-cookie")).toContain("sensen_line_state=");
+    expect(response.headers.get("cache-control")).toBe("no-store, max-age=0");
   });
 
   it("blocks a privileged account in the LINE callback before issuing a session", async () => {

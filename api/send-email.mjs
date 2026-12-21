@@ -38,10 +38,11 @@ export default async function handler(request, response) {
   const isOrderStatus = type === "order_status";
   const isOrderCreated = type === "order_created";
   const isContact = type === "contact";
-  if (!isOrderStatus && !isOrderCreated && !isContact) {
+  const isAccountAction = type === "account_action";
+  if (!isOrderStatus && !isOrderCreated && !isContact && !isAccountAction) {
     return json(response, { error: "不支援的寄信類型。" }, 400);
   }
-  if (!smtpUser || !smtpPass || (!mailTo && !isOrderStatus)) {
+  if (!smtpUser || !smtpPass || (!mailTo && !isOrderStatus && !isAccountAction)) {
     return json(response, { error: "寄信服務尚未完成環境變數設定。" }, 503);
   }
 
@@ -50,7 +51,7 @@ export default async function handler(request, response) {
   const phone = text(body.phone).slice(0, 50);
   const subject = (text(body.subject) || "網站聯絡通知").slice(0, 200);
   const message = text(body.message).slice(0, 10000);
-  if (!name || !message || !/^\S+@\S+\.\S+$/.test(email)) {
+  if ((!isAccountAction && (!name || !message)) || !/^\S+@\S+\.\S+$/.test(email)) {
     return json(response, { error: "請填寫姓名、有效 Email 與訊息內容。" }, 400);
   }
 
@@ -64,6 +65,37 @@ export default async function handler(request, response) {
     greetingTimeout: 10000,
     socketTimeout: 15000,
   });
+
+  if (isAccountAction) {
+    const action = text(body.action);
+    const accountSubjects = {
+      verify_email: "驗證森森點心坊會員信箱",
+      change_email: "確認森森點心坊新信箱",
+      reset_password: "重設森森點心坊密碼",
+      email_changed_notice: "森森點心坊帳號信箱已變更",
+    };
+    if (!Object.hasOwn(accountSubjects, action) || !/^\S+@\S+\.\S+$/.test(email)) {
+      return json(response, { error: "帳號通知資料無效。" }, 400);
+    }
+    const link = text(body.url);
+    if (action !== "email_changed_notice") {
+      let parsed;
+      try { parsed = new URL(link); } catch { return json(response, { error: "驗證連結無效。" }, 400); }
+      if (parsed.origin !== "https://www.sensen.com.tw" || !["/customer/admin/security/", "/admin/reset-password.html"].includes(parsed.pathname)) {
+        return json(response, { error: "驗證連結無效。" }, 400);
+      }
+    }
+    const message = action === "email_changed_notice"
+      ? "您的森森點心坊帳號信箱已變更。如非本人操作，請立即聯絡店家。"
+      : `請使用以下連結完成操作。連結將於 30 分鐘後失效，且只能使用一次。\n\n${link}\n\n如非本人操作，請忽略這封信。`;
+    try {
+      await transporter.sendMail({ from: smtpUser, to: email, subject: accountSubjects[action], text: message });
+      return json(response, { ok: true }, 201);
+    } catch (error) {
+      console.error("SMTP account email failed", error instanceof Error ? error.message : error);
+      return json(response, { error: "帳號通知信寄送失敗。" }, 502);
+    }
+  }
 
   if (isOrderStatus) {
     try {

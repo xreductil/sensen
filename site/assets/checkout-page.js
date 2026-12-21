@@ -32,6 +32,14 @@
     pickupFields: root.querySelector('[data-checkout-pickup-fields]'), pickupStore: root.querySelector('[data-checkout-pickup-store]'), pickupTime: root.querySelector('[data-checkout-pickup-time]'), pickup: root.querySelector('[data-checkout-pickup]'), pickupLabel: root.querySelector('[data-checkout-pickup-label]'), note: root.querySelector('[data-checkout-note]'), coupon: root.querySelector('[data-checkout-coupon]')
   };
   const applyCouponButton = root.querySelector('[data-checkout-apply-coupon]');
+  const editStep = root.querySelector('[data-checkout-edit-step]');
+  const reviewStep = root.querySelector('[data-checkout-review]');
+  const reviewItems = root.querySelector('[data-checkout-review-items]');
+  const reviewDetails = root.querySelector('[data-checkout-review-details]');
+  const reviewSummary = root.querySelector('[data-checkout-review-summary]');
+  const confirmButton = root.querySelector('[data-checkout-confirm]');
+  const editButton = root.querySelector('[data-checkout-edit]');
+  let currentItems = [];
   let quoteTimer;
   if (applyCouponButton) applyCouponButton.hidden = true;
   const save = () => {
@@ -124,16 +132,65 @@
       if (fields.coupon.value.trim()) setMessage('[data-checkout-quote-message]', Number(data.discount) ? '優惠碼已套用。' : '優惠碼有效，但目前沒有折扣。');
     } catch (error) { setMessage('[data-checkout-quote-message]', readableError(error, '訂單金額暫時無法更新，請稍後再試。'), true); }
   };
-  const submit = async button => {
+  const showReview = async () => {
     setMessage('[data-checkout-submit-message]', ''); setMessage('[data-checkout-submit-message-secondary]', '');
+    setMessage('[data-checkout-review-message]', '');
     if (!fields.name.value.trim() || !fields.email.value.trim() || !fields.phone.value.trim()) { setMessage('[data-checkout-submit-message]', '請先填寫姓名、電子信箱與聯絡電話。', true); return; }
+    if (!/^\S+@\S+\.\S+$/.test(fields.email.value.trim())) { setMessage('[data-checkout-submit-message]', '請輸入有效的電子信箱。', true); return; }
     if (!fields.pickup.value) { setMessage('[data-checkout-submit-message]', '請選擇取貨／配送日期。', true); return; }
+    if (fields.pickup.min && fields.pickup.value < fields.pickup.min) { setMessage('[data-checkout-submit-message]', '取貨／配送日期需符合商品最早可取貨日期。', true); return; }
     if (fields.shipping.value === 'pickup' && (!fields.pickupStore.value || !fields.pickupTime.value)) { setMessage('[data-checkout-submit-message]', '請選擇取貨門市與取貨時間。', true); return; }
-    if (fields.shipping.value !== 'pickup' && (!fields.address.value.trim() || !fields.phone.value.trim())) { setMessage('[data-checkout-submit-message]', '宅配訂單請先填寫收件地址與電話。', true); return; }
-    await saveProfileToAccount().catch(() => {});
-    root.querySelectorAll('[data-checkout-submit]').forEach(item => { item.disabled = true; item.textContent = '送出中…'; });
+    if (fields.shipping.value !== 'pickup' && (!fields.address.value.trim() || !fields.city.value.trim() || !fields.zip.value.trim())) { setMessage('[data-checkout-submit-message]', '宅配訂單請填寫地址、縣市與郵遞區號。', true); return; }
+    root.querySelectorAll('[data-checkout-submit]').forEach(item => { item.disabled = true; item.textContent = '正在整理訂單…'; });
+    try {
+      const cart = await api('/api/cart');
+      currentItems = cart.items || [];
+      if (!currentItems.length) throw new Error('購物車是空的，請返回購物車選購商品。');
+      renderItems(currentItems);
+      const quoteData = await api('/api/cart/quote', { method: 'POST', body: JSON.stringify({ couponCode: fields.coupon.value.trim(), shippingMethod: fields.shipping.value }) });
+      renderQuote(quoteData);
+      const itemRows = currentItems.map(item => '<div class="checkout-item"><span>' + escapeHtml(item.title || '商品') + ' × ' + Number(item.qty || 0) + '</span><span>' + escapeHtml(item.priceMode || '不指定') + ' ' + money(Number(item.priceValue || 0) * Number(item.qty || 0)) + '</span></div>').join('');
+      reviewItems.innerHTML = itemRows;
+      const shippingLabel = fields.shipping.selectedOptions?.[0]?.textContent || fields.shipping.value;
+      const detailRows = [
+        ['收件人', fields.name.value.trim()], ['電子信箱', fields.email.value.trim()], ['聯絡電話', fields.phone.value.trim()],
+        ['物流方式', shippingLabel], ['取貨／配送日期', fields.pickup.value]
+      ];
+      if (fields.shipping.value === 'pickup') {
+        detailRows.push(['取貨門市', fields.pickupStore.value], ['取貨時間', fields.pickupTime.value]);
+      } else {
+        detailRows.push(['收件地址', [fields.zip.value.trim(), fields.city.value.trim(), fields.address.value.trim()].filter(Boolean).join(' ')]);
+      }
+      if (fields.note.value.trim()) detailRows.push(['給店家的備註', fields.note.value.trim()]);
+      reviewDetails.innerHTML = detailRows.map(([label, value]) => '<dt>' + escapeHtml(label) + '</dt><dd>' + escapeHtml(value) + '</dd>').join('');
+      reviewSummary.innerHTML = '<div><span>商品小計</span><strong>' + money(quoteData.subtotal) + '</strong></div>' +
+        '<div><span>運費</span><strong>' + money(quoteData.shippingFee) + '</strong></div>' +
+        (Number(quoteData.discount) ? '<div><span>折扣</span><strong>-' + money(quoteData.discount) + '</strong></div>' : '') +
+        '<div class="checkout-review-total"><span>應付金額</span><strong>' + money(quoteData.total) + '</strong></div>';
+      setMessage('[data-checkout-quote-message]', '');
+      reviewStep.hidden = false;
+      editStep.hidden = true;
+      reviewStep.focus();
+      reviewStep.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) {
+      setMessage('[data-checkout-submit-message]', readableError(error, '訂單資料暫時無法整理，請稍後再試。'), true);
+    } finally {
+      root.querySelectorAll('[data-checkout-submit]').forEach(item => { item.disabled = false; item.textContent = '檢視並確認訂單'; });
+    }
+  };
+  const editOrder = () => {
+    reviewStep.hidden = true;
+    editStep.hidden = false;
+    editStep.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const confirmOrder = async () => {
+    setMessage('[data-checkout-review-message]', '');
+    confirmButton.disabled = true;
+    editButton.disabled = true;
+    confirmButton.textContent = '正在前往 LINE Pay…';
     let createdOrderId = '';
     try {
+      await saveProfileToAccount().catch(() => {});
       const customerNote = [fields.shipping.value === 'pickup' ? '取貨門市：' + fields.pickupStore.value : '', fields.shipping.value === 'pickup' ? '取貨時間：' + fields.pickupTime.value : '', fields.note.value.trim()].filter(Boolean).join('\n');
       const data = await api('/api/checkout', { method: 'POST', body: JSON.stringify({ name: fields.name.value.trim(), email: fields.email.value.trim(), phone: fields.phone.value.trim(), fulfillmentDate: fields.pickup.value, couponCode: fields.coupon.value.trim(), shippingMethod: fields.shipping.value, shippingAddress: { fullName: fields.name.value.trim(), phone: fields.phone.value.trim(), address: fields.address?.value.trim() || '', city: fields.city?.value.trim() || '', zip: fields.zip?.value.trim() || '' }, customerNote }) });
       createdOrderId = String(data.order?.id || '');
@@ -145,8 +202,10 @@
         window.location.assign('/orders/?order=' + encodeURIComponent(createdOrderId) + '&payment=failed');
         return;
       }
-      setMessage('[data-checkout-submit-message]', readableError(error, '訂單送出失敗，請確認資料後再試。'), true);
-      root.querySelectorAll('[data-checkout-submit]').forEach(item => { item.disabled = false; item.textContent = '前往結帳'; });
+      setMessage('[data-checkout-review-message]', readableError(error, '訂單送出失敗，請確認資料後再試。'), true);
+      confirmButton.disabled = false;
+      editButton.disabled = false;
+      confirmButton.textContent = '確認訂單並前往 LINE Pay';
     }
   };
 
@@ -163,7 +222,8 @@
     if (!await requireLogin()) return;
     const cart = await api('/api/cart');
     if (!cart.items?.length) { root.querySelector('[data-checkout-items]').innerHTML = '<p>目前購物車是空的，請先返回購物車選購商品。</p>'; root.querySelectorAll('[data-checkout-submit]').forEach(button => { button.disabled = true; }); return; }
-    renderItems(cart.items);
+    currentItems = cart.items;
+    renderItems(currentItems);
     const method = saved('sensen-cart-shipping');
     fields.shipping.value = ['pickup', 'frozen'].includes(method) ? method : 'pickup';
     fields.coupon.value = saved('sensen-cart-coupon');
@@ -188,6 +248,8 @@
   });
   root.querySelector('[data-checkout-apply-coupon]').addEventListener('click', quote);
   fields.pickup.addEventListener('change', syncDateLabel);
-  root.querySelectorAll('[data-checkout-submit]').forEach(button => button.addEventListener('click', () => submit(button)));
+  root.querySelectorAll('[data-checkout-submit]').forEach(button => button.addEventListener('click', showReview));
+  confirmButton.addEventListener('click', confirmOrder);
+  editButton.addEventListener('click', editOrder);
   load().catch(showLoadError);
 })();
