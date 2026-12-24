@@ -1,18 +1,4 @@
 <!doctype html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>員工帳號申請 – 森森點心坊</title>
-  <link rel="stylesheet" href="/assets/site.css">
-</head>
-<body>
-  <main class="store-page">
-    <div class="store-page-card">
-      <h1>員工帳號申請</h1>
-      <p>員工帳號由店家管理，無法在網站自行註冊。請聯絡管理員建立帳號。</p>
-      <p><a href="/admin/signin.html">返回員工登入</a></p>
-    </div>
-  </main>
-</body>
-</html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>申請員工帳號｜森森點心坊</title><link rel="stylesheet" href="/assets/site.css"></head>
+<body><main class="store-page"><section class="store-page-card"><h1>申請員工帳號</h1><p>送出後由管理員審核。核准後會寄送信箱驗證連結，完成驗證才能設定密碼並登入。</p>
+<form data-staff-application><label>姓名<input name="name" required maxlength="120" autocomplete="name"></label><label>電子信箱<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>聯絡電話<input name="phone" type="tel" required maxlength="50" autocomplete="tel"></label><button type="submit">送出申請</button><p data-message role="status"></p></form><p><a href="/admin/signin.html">返回員工登入</a></p></section></main><script src="staff-application.js"></script></body></html>

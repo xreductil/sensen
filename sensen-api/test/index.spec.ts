@@ -13,7 +13,7 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 const accountEmails: Array<{ action: string; email: string; url: string }> = [];
 const testPasswordHash = (password: string) => {
   const salt = randomBytes(16).toString("hex");
-  return { salt: `v2$${salt}`, hash: pbkdf2Sync(password, salt, 220_000, 64, "sha512").toString("hex") };
+  return { salt: `v2$${salt}`, hash: pbkdf2Sync(password, salt, 100_000, 64, "sha512").toString("hex") };
 };
 
 const createSession = async (name: string, email: string, role = "customer", expiresInSeconds = 3600) => {
