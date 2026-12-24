@@ -107,6 +107,7 @@
       if (!closureResponse.ok) throw new Error('休假日期暫時無法載入，請稍後再試。');
       closedPickupDates = new Set(((await closureResponse.json()).closures || []).map(item => item.date));
       pickupInput.value = nextOpenPickupDate(pickupInput.value);
+      window.SensenPickupCalendar?.mount(pickupInput, [...closedPickupDates], { minDate: pickupInput.min });
       updatePickupDateHint();
       saveFields();
       itemsEl.innerHTML = products.map((item) => `<article class="sensen-cart-item"><img src="${escapeHtml(item.img || '')}" alt=""><div><h3>${escapeHtml(item.title || '商品')}</h3><small>${escapeHtml(item.cat || '')} · ${escapeHtml(item.priceMode || '不指定')} ${money(item.priceValue)} · 製作時間 ${Number(item.day || 5)} 天 · 庫存 ${Math.max(0, Number(item.quantity || 0))} 件</small><div class="sensen-cart-qty"><button type="button" data-cart-id="${escapeHtml(item.id)}" data-cart-qty="${Number(item.qty) - 1}" aria-label="減少數量">−</button><b>${Number(item.qty)}</b><button type="button" data-cart-id="${escapeHtml(item.id)}" data-cart-qty="${Number(item.qty) + 1}" aria-label="增加數量"${Number(item.qty) >= Number(item.quantity || 0) ? ' disabled' : ''}>＋</button><button type="button" class="sensen-cart-remove" data-cart-remove="${escapeHtml(item.id)}" aria-label="移除商品" title="移除商品"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h8l1-13M10 11v5m4-5v5"></path></svg><span class="site-sr-only">移除商品</span></button></div></div><strong>${money(Number(item.priceValue || 0) * Number(item.qty || 0))}</strong></article>`).join('');
@@ -168,6 +169,7 @@
   pickupInput.addEventListener('change', () => {
     if (closedPickupDates.has(pickupInput.value)) {
       pickupInput.value = nextOpenPickupDate(nextCalendarDate(pickupInput.value));
+      window.SensenPickupCalendar?.refresh(pickupInput);
       updatePickupDateHint('所選日期為店休，已移至下一個可取貨日。');
     } else updatePickupDateHint();
     saveFields();

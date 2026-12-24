@@ -29,8 +29,9 @@ const BOSTON_FLAVOR_PRODUCT_IDS = new Set([
   "top-house-pa3-boston-gift", "top-house-pa4-boston-gift",
 ]);
 const isBostonFlavorProductPath = localPath => [...BOSTON_FLAVOR_PRODUCT_IDS].some(id => localPath.includes(`/${id}`));
-const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261225-pickup-closures-1";
-const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261225-pickup-closures-1";
+const PICKUP_DATE_CALENDAR_SCRIPT_URL = "/assets/pickup-date-calendar.js?v=20261225-colors-1";
+const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261225-pickup-calendar-1";
+const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261225-pickup-calendar-1";
 const CHECKOUT_CSS_URL = "/assets/checkout.css?v=20261217-order-review-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
 const EXTRA_MARKDOWN_PAGES = [
@@ -2184,6 +2185,7 @@ function layout({ title, pathLabel, content, isHome = false, isAbout = false, is
   <div class="sensen-cart-overlay" id="sensen-cart-overlay" hidden></div>
   <aside class="sensen-cart-drawer" id="sensen-cart-drawer" aria-label="購物車" aria-hidden="true"><div class="sensen-cart-head"><h2>購物車</h2><button class="sensen-cart-close" type="button" aria-label="關閉購物車">×</button></div><div class="sensen-cart-body"><p data-cart-message>載入中…</p><div data-cart-items></div><div class="sensen-cart-fields" data-cart-options hidden><label>優惠碼<div class="sensen-cart-coupon-row"><input data-cart-coupon type="text" placeholder="輸入優惠碼" autocomplete="off"><button class="sensen-cart-coupon-apply" type="button" data-cart-apply-coupon>套用</button></div></label><label>Pickup date（取貨日期）<input data-cart-pickup type="date"></label><small data-cart-date-hint></small><p class="sensen-cart-quote-message" data-cart-quote-message role="status"></p></div></div><div class="sensen-cart-foot"><div class="sensen-cart-price-lines" data-cart-price-lines hidden><div><span>小計</span><strong data-cart-subtotal>$0.00</strong></div><div data-cart-discount-row hidden><span>折扣</span><strong data-cart-discount>-$0.00</strong></div><div class="is-total"><span>合計</span><strong data-cart-total>$0.00</strong></div></div><a class="button" href="/checkout/">結帳</a><a class="sensen-cart-secondary" href="/customer/admin/">前往會員中心</a></div></aside>
 ${purchaseScripts ? `\n  ${purchaseScripts}` : "\n  "}
+  <script src="${PICKUP_DATE_CALENDAR_SCRIPT_URL}"></script>
   <script src="${CART_DRAWER_SCRIPT_URL}"></script>
 </body>
 </html>`;
@@ -2987,7 +2989,7 @@ function accountScript() {
 }
 
 function checkoutPageScript() {
-  return `<script src="${CHECKOUT_SCRIPT_URL}"></script>`;
+  return `<script src="${PICKUP_DATE_CALENDAR_SCRIPT_URL}"></script><script src="${CHECKOUT_SCRIPT_URL}"></script>`;
 }
 
 function ordersPageScript() {
@@ -4617,7 +4619,11 @@ function syncCartScriptUrls() {
   for (const filePath of walk(OUT_DIR)) {
     if (path.extname(filePath).toLowerCase() !== '.html') continue;
     const html = fs.readFileSync(filePath, 'utf8');
-    const updated = html
+    let updated = html;
+    if (html.includes('/assets/cart-drawer.js') && !html.includes(PICKUP_DATE_CALENDAR_SCRIPT_URL)) {
+      updated = updated.replace(/(<script src="\/assets\/(?:checkout-page|cart-drawer)\.js(?:\?[^"']*)?"\s*><\/script>)/, `<script src="${PICKUP_DATE_CALENDAR_SCRIPT_URL}"></script>\n  $1`);
+    }
+    updated = updated
       .replace(/\/assets\/cart-drawer\.js(?:\?[^"']*)?/g, CART_DRAWER_SCRIPT_URL)
       .replace(/\/assets\/checkout-page\.js(?:\?[^"']*)?/g, CHECKOUT_SCRIPT_URL)
       .replace(/\/assets\/checkout\.css(?:\?[^"']*)?/g, CHECKOUT_CSS_URL);
@@ -4678,6 +4684,8 @@ function main() {
     fs.copyFileSync(path.join(ROOT, "site.css"), path.join(OUT_DIR, "assets", "site.css"));
     fs.copyFileSync(path.join(__dirname, "storefront-products.js"), path.join(OUT_DIR, "assets", "storefront-products.js"));
     fs.copyFileSync(path.join(__dirname, "cart-drawer.js"), path.join(OUT_DIR, "assets", "cart-drawer.js"));
+    fs.copyFileSync(path.join(__dirname, "pickup-date-calendar.js"), path.join(OUT_DIR, "assets", "pickup-date-calendar.js"));
+    fs.copyFileSync(path.join(__dirname, "pickup-date-calendar.css"), path.join(OUT_DIR, "assets", "pickup-date-calendar.css"));
     fs.copyFileSync(path.join(__dirname, "cart-page.js"), path.join(OUT_DIR, "assets", "cart-page.js"));
     fs.copyFileSync(path.join(__dirname, "checkout-page.js"), path.join(OUT_DIR, "assets", "checkout-page.js"));
     fs.copyFileSync(path.join(__dirname, "orders-page.js"), path.join(OUT_DIR, "assets", "orders-page.js"));
@@ -4771,6 +4779,8 @@ function main() {
   fs.writeFileSync(path.join(OUT_DIR, ".assetsignore"), "# Dropbox conflict copies are local sync artifacts, not public site assets.\n*與 Chi Feng Kao 衝突的複本*\n");
   fs.copyFileSync(path.join(ROOT, "site.css"), path.join(OUT_DIR, "assets", "site.css"));
   fs.copyFileSync(path.join(__dirname, "cart-drawer.js"), path.join(OUT_DIR, "assets", "cart-drawer.js"));
+  fs.copyFileSync(path.join(__dirname, "pickup-date-calendar.js"), path.join(OUT_DIR, "assets", "pickup-date-calendar.js"));
+  fs.copyFileSync(path.join(__dirname, "pickup-date-calendar.css"), path.join(OUT_DIR, "assets", "pickup-date-calendar.css"));
   fs.copyFileSync(path.join(__dirname, "top-house-purchase.js"), path.join(OUT_DIR, "assets", "top-house-purchase.js"));
   fs.copyFileSync(path.join(__dirname, "storefront-products.js"), path.join(OUT_DIR, "assets", "storefront-products.js"));
   syncProductDetailTemplate();

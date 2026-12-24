@@ -1,0 +1,134 @@
+.pickup-date-calendar {
+  width: 100%;
+  max-width: 420px;
+  margin: 0.65rem 0 1rem;
+  padding: 0.75rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 0.7rem;
+  background: #fff;
+}
+
+.pickup-date-calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.pickup-date-calendar-head h3 {
+  margin: 0;
+  color: #212529;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.pickup-date-month-button {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 0.45rem;
+  background: #fff;
+  color: #344054;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.pickup-date-month-button:disabled {
+  opacity: 0.35;
+}
+
+.pickup-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.18rem;
+}
+
+.pickup-date-weekday {
+  padding: 0.3rem 0;
+  color: #667085;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.pickup-date-empty,
+.pickup-date-day {
+  aspect-ratio: 1;
+  min-width: 0;
+}
+
+.pickup-date-day {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: #f4f6f8;
+  color: #344054;
+  font: inherit;
+  font-size: 0.86rem;
+}
+
+.pickup-date-day:not(:disabled):hover {
+  border-color: #206bc4;
+  background: #e8f1fc;
+}
+
+.pickup-date-day.is-closed,
+.pickup-date-day.is-closed:disabled {
+  border-color: #f3b8b5;
+  background: #fff0ef;
+  color: #b42318;
+  font-weight: 700;
+  opacity: 1;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.pickup-date-day.is-selected,
+.pickup-date-day.is-selected:disabled {
+  border-color: #206bc4;
+  background: #206bc4;
+  color: #fff;
+  font-weight: 700;
+  opacity: 1;
+}
+
+.pickup-date-day.is-today:not(.is-selected) {
+  box-shadow: inset 0 0 0 1px #206bc4;
+}
+
+.pickup-date-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0.65rem 0 0;
+  color: #667085;
+  font-size: 0.72rem;
+}
+
+.pickup-date-legend-closed,
+.pickup-date-legend-selected {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid #f3b8b5;
+  border-radius: 0.25rem;
+  background: #fff0ef;
+  vertical-align: middle;
+}
+
+.pickup-date-legend-selected {
+  border-color: #206bc4;
+  background: #206bc4;
+}
+
+@media (max-width: 480px) {
+  .pickup-date-calendar {
+    padding: 0.55rem;
+  }
+
+  .pickup-date-day {
+    font-size: 0.78rem;
+  }
+}

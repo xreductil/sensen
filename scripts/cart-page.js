@@ -74,6 +74,7 @@
     pickup.min = toIsoDate(minDate); pickup.value = saved('sensen-cart-pickup') >= pickup.min ? saved('sensen-cart-pickup') : pickup.min;
     const endDate = new Date(minDate); endDate.setDate(endDate.getDate() + 365);
     const closed = new Set((await api('/api/pickup-closures?from=' + pickup.min + '&to=' + toIsoDate(endDate))).closures.map(item => item.date));
+    window.SensenPickupCalendar?.mount(pickup, [...closed], { minDate: pickup.min });
     const nextOpenDate = date => { let candidate = date; for (let day = 0; day < 366 && closed.has(candidate); day += 1) { const next = new Date(candidate + 'T00:00:00'); next.setDate(next.getDate() + 1); candidate = toIsoDate(next); } return candidate; };
     const nextDay = date => { const next = new Date(date + 'T00:00:00'); next.setDate(next.getDate() + 1); return toIsoDate(next); };
     pickup.value = nextOpenDate(pickup.value);
@@ -88,7 +89,7 @@
       } catch (_) { /* 會員登入會在送出訂單時檢查 */ }
     };
     const syncDeliveryFields = () => { deliveryFields.hidden = shipping.value === 'pickup'; if (shipping.value !== 'pickup') fillAddress(); save(); };
-    pickup.addEventListener('change', () => { if (shipping.value === 'pickup' && closed.has(pickup.value)) { pickup.value = nextOpenDate(nextDay(pickup.value)); updateDateHint('所選日期為店休，已移至下一個可取貨日。'); } else updateDateHint(); save(); });
+    pickup.addEventListener('change', () => { if (shipping.value === 'pickup' && closed.has(pickup.value)) { pickup.value = nextOpenDate(nextDay(pickup.value)); window.SensenPickupCalendar?.refresh(pickup); updateDateHint('所選日期為店休，已移至下一個可取貨日。'); } else updateDateHint(); save(); });
     const quote = async () => {
       showMessage(quoteMessage, '');
       try {
