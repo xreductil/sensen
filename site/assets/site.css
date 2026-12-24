@@ -626,11 +626,12 @@ a { color: inherit; text-decoration: none; }
 
 .menu {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 16px 34px;
   color: var(--brown);
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .menu-toggle {
@@ -664,9 +665,17 @@ a { color: inherit; text-decoration: none; }
 .mobile-nav-actions { display: none; }
 .mobile-menu-social { display: none; }
 
-@media (min-width: 881px) {
+@media (min-width: 1201px) {
   /* Facebook belongs to the mobile drawer only, never the desktop navbar. */
   .mobile-menu-social { display: none !important; }
+}
+
+@media (min-width: 1201px) and (max-width: 1400px) {
+  .nav { gap: 18px; }
+  .brand-logo { width: 170px; }
+  .menu { gap: 14px; font-size: 15px; }
+  .nav-actions { gap: 6px; }
+  .nav-action { width: 35px; height: 35px; }
 }
 
 .nav-action {
@@ -2836,6 +2845,9 @@ body:has(.menu.is-open)::after {
   .catering-note { width: calc(100% - 40px); margin-bottom: 60px; font-size: 16px; }
   .catering-stores { min-height: 0; padding: 70px 24px; }
   .catering-stores-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 42px 28px; min-height: 0; padding: 42px 34px; }
+}
+
+@media (max-width: 1200px) {
   .nav {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr) 44px;
@@ -2914,6 +2926,9 @@ body:has(.menu.is-open)::after {
   .menu-toggle[aria-expanded="true"] span:nth-child(1) { transform: translateY(7px) rotate(45deg); }
   .menu-toggle[aria-expanded="true"] span:nth-child(2) { opacity: 0; }
   .menu-toggle[aria-expanded="true"] span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
+}
+
+@media (max-width: 880px) {
   .hero-split,
   .quick-links,
   .directory-grid {
@@ -3144,7 +3159,7 @@ body:has(.menu.is-open)::after {
 }
 
 /* Boston cream pie page */
-@media (min-width: 881px) {
+@media (min-width: 1201px) {
   body:has(.boston-page) .nav-actions { display: inline-flex; }
   body:has(.boston-page) .menu {
     gap: 16px 34px;
@@ -3724,7 +3739,7 @@ body:has(.coffee-page) .menu-item:nth-child(3) > a {
 }
 
 /* Catering page reference layout */
-@media (min-width: 881px) {
+@media (min-width: 1201px) {
   body:has(.catering-page) .nav-actions { display: inline-flex; }
   body:has(.catering-page) .menu {
     gap: 16px 34px;
@@ -7245,7 +7260,7 @@ body:has(.seasonal-catalog-page) .menu-item:nth-child(3) > a {
 }
 
 /* Emerald Lysk product detail: match the reference product page proportions. */
-@media (min-width: 881px) {
+@media (min-width: 1201px) {
   body:has(.product-detail-hero) .menu { gap: 16px 38px; }
 }
 
