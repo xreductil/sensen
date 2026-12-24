@@ -12,11 +12,15 @@
   const parseDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? new Date(`${value}T00:00:00`) : null;
 
   function mount(input, closedDateValues, { minDate = input.min } = {}) {
-    if (!input || input.dataset.pickupCalendarMounted === 'true') return;
+    if (!input) return;
+    if (input._sensenPickupCalendar) {
+      input._sensenPickupCalendar.update(closedDateValues, minDate);
+      return;
+    }
     input.dataset.pickupCalendarMounted = 'true';
-    const closedDates = new Set(closedDateValues || []);
-    const minimum = parseDate(minDate) || new Date();
-    const maximum = new Date(minimum);
+    let closedDates = new Set(closedDateValues || []);
+    let minimum = parseDate(minDate) || new Date();
+    let maximum = new Date(minimum);
     maximum.setDate(maximum.getDate() + 365);
     input.max = dateKey(maximum);
     const current = parseDate(input.value) || minimum;
@@ -74,9 +78,22 @@
       }
     });
     input.addEventListener('change', render);
-    input._sensenPickupCalendarRender = render;
+    input._sensenPickupCalendar = {
+      update: (dates, newMinDate) => {
+        closedDates = new Set(dates || []);
+        minimum = parseDate(newMinDate) || minimum;
+        maximum = new Date(minimum);
+        maximum.setDate(maximum.getDate() + 365);
+        input.max = dateKey(maximum);
+        const visibleMonth = new Date(month.getFullYear(), month.getMonth(), 1);
+        if (visibleMonth < new Date(minimum.getFullYear(), minimum.getMonth(), 1)) month = new Date(minimum.getFullYear(), minimum.getMonth(), 1);
+        else if (visibleMonth > new Date(maximum.getFullYear(), maximum.getMonth(), 1)) month = new Date(maximum.getFullYear(), maximum.getMonth(), 1);
+        render();
+      },
+      refresh: render
+    };
     render();
   }
 
-  window.SensenPickupCalendar = { mount, refresh: input => input?._sensenPickupCalendarRender?.() };
+  window.SensenPickupCalendar = { mount, refresh: input => input?._sensenPickupCalendar?.refresh?.() };
 })();

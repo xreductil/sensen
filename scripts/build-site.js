@@ -29,7 +29,7 @@ const BOSTON_FLAVOR_PRODUCT_IDS = new Set([
   "top-house-pa3-boston-gift", "top-house-pa4-boston-gift",
 ]);
 const isBostonFlavorProductPath = localPath => [...BOSTON_FLAVOR_PRODUCT_IDS].some(id => localPath.includes(`/${id}`));
-const PICKUP_DATE_CALENDAR_SCRIPT_URL = "/assets/pickup-date-calendar.js?v=20261225-colors-1";
+const PICKUP_DATE_CALENDAR_SCRIPT_URL = "/assets/pickup-date-calendar.js?v=20261225-colors-2";
 const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261225-pickup-calendar-1";
 const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261225-pickup-calendar-1";
 const CHECKOUT_CSS_URL = "/assets/checkout.css?v=20261217-order-review-1";
