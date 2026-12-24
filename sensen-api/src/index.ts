@@ -3379,6 +3379,14 @@ export default {
                 .bind(await encryptTotpSecret(env, totp), user.id).run();
             }
             await clearAdminMfaAttempts(env, user.id);
+            if (body.showMfaQr === true) {
+              return noStoreJson(request, {
+                mfaQrAvailable: true,
+                account: user.email || user.name || "管理員",
+                secret: totp,
+                otpauthUri: totpUri(user.email || user.name || "admin", totp),
+              });
+            }
           } else {
             if (setupToken && totpCodeInput) {
               const tokenHash = await sha256Hex(setupToken);

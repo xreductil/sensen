@@ -23,6 +23,7 @@
   const qr = document.querySelector('[data-admin-mfa-qr]');
   const refresh = document.querySelector('[data-admin-mfa-refresh]');
   const submit = document.querySelector('[data-admin-signin-submit]');
+  const addDevice = document.querySelector('[data-admin-mfa-add-device]');
   const copy = document.querySelector('[data-admin-mfa-copy]');
   const error = document.createElement('p');
   error.className = 'text-danger small mt-3';
@@ -51,6 +52,7 @@
     panel.hidden = false;
     code.required = true;
     if (data.mfaSetupRequired) {
+      if (addDevice) addDevice.hidden = true;
       state.setupToken = data.mfaSetupToken || state.setupToken;
       setup.hidden = false;
       account.textContent = data.account || state.login;
@@ -58,6 +60,7 @@
       renderQr(data.otpauthUri);
       submit.textContent = '完成設定並登入';
     } else {
+      if (addDevice) addDevice.hidden = false;
       state.setupToken = '';
       setup.hidden = true;
       if (qrWrap) qrWrap.hidden = true;
@@ -65,6 +68,32 @@
     }
     code.focus();
   };
+
+  addDevice?.addEventListener('click', async () => {
+    if (!/^\d{6}$/.test(String(code.value || '').trim())) {
+      showError('請先輸入目前 Authenticator 顯示的 6 位數驗證碼。');
+      code.focus();
+      return;
+    }
+    addDevice.disabled = true;
+    showError('');
+    try {
+      const { response, data } = await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ login: state.login, password: state.password, totp: code.value.trim(), showMfaQr: true }),
+      });
+      if (!response.ok || !data.mfaQrAvailable) throw new Error(data.error || '無法取得 Authenticator 設定 QR Code。');
+      setup.hidden = false;
+      setup.querySelector('h2').textContent = '新增另一台手機';
+      setup.querySelector('p').textContent = '請在要新增的手機上使用 Microsoft Authenticator 掃描同一個 QR Code。這會共用目前帳號的驗證金鑰。';
+      account.textContent = data.account || state.login;
+      secret.textContent = data.secret || '';
+      renderQr(data.otpauthUri);
+      submit.textContent = '完成並登入';
+    } catch (requestError) {
+      showError(requestError instanceof Error ? requestError.message : '無法取得 QR Code，請稍後再試。');
+    } finally { addDevice.disabled = false; }
+  });
 
   copy?.addEventListener('click', async () => {
     if (!secret?.textContent) return;

@@ -864,6 +864,21 @@ describe("sensen-api Worker", () => {
     expect(Number(attempts?.attempt_count)).toBe(8);
   });
 
+  it("reveals the existing MFA QR only after password and current TOTP are verified", async () => {
+    const admin = await createTestAdmin("add-mfa-device");
+    const response = await SELF.fetch("https://example.com/api/login", {
+      method: "POST",
+      headers: { origin: "https://sensen-three.vercel.app", "content-type": "application/json" },
+      body: JSON.stringify({ login: admin.email, password: admin.password, totp: totpForTest(admin.secret), showMfaQr: true }),
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json() as { mfaQrAvailable?: boolean; secret?: string; otpauthUri?: string };
+    expect(data.mfaQrAvailable).toBe(true);
+    expect(data.secret).toBe(admin.secret);
+    expect(data.otpauthUri).toContain("otpauth://totp/");
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
   it("rejects expired MFA setup tokens and prevents setup-token replay", async () => {
     const expiredToken = randomBytes(32).toString("hex");
     const expired = await createTestAdmin(
