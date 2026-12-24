@@ -72,6 +72,10 @@
     shipping.value = ['pickup', 'frozen'].includes(method) ? method : 'pickup';
     const minDate = new Date(); minDate.setHours(0, 0, 0, 0); minDate.setDate(minDate.getDate() + Number(cart.leadDays || 5));
     pickup.min = toIsoDate(minDate); pickup.value = saved('sensen-cart-pickup') >= pickup.min ? saved('sensen-cart-pickup') : pickup.min;
+    const endDate = new Date(minDate); endDate.setDate(endDate.getDate() + 365);
+    const closed = new Set((await api('/api/pickup-closures?from=' + pickup.min + '&to=' + toIsoDate(endDate))).closures.map(item => item.date));
+    const nextOpenDate = date => { let candidate = date; for (let day = 0; day < 366 && closed.has(candidate); day += 1) { const next = new Date(candidate + 'T00:00:00'); next.setDate(next.getDate() + 1); candidate = toIsoDate(next); } return candidate; };
+    pickup.value = nextOpenDate(pickup.value);
     dateHint.textContent = '最早可取貨／配送日期：' + pickup.min + '（依購物車內最長製作時間計算）';
 
     const fillAddress = async () => {
@@ -82,6 +86,7 @@
       } catch (_) { /* 會員登入會在送出訂單時檢查 */ }
     };
     const syncDeliveryFields = () => { deliveryFields.hidden = shipping.value === 'pickup'; if (shipping.value !== 'pickup') fillAddress(); save(); };
+    pickup.addEventListener('change', () => { if (shipping.value === 'pickup' && closed.has(pickup.value)) { dateHint.textContent = '這一天店休無法取貨，請改選其他日期。'; pickup.value = nextOpenDate(pickup.min); } else dateHint.textContent = '最早可取貨／配送日期：' + pickup.min + '（依購物車內最長製作時間計算）'; save(); });
     const quote = async () => {
       showMessage(quoteMessage, '');
       try {

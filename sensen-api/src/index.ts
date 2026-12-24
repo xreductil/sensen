@@ -2465,6 +2465,35 @@ export default {
           }
         }
 
+        if (url.pathname === "/api/admin/pickup-closures") {
+          if (request.method === "GET") {
+            const result = await env.DB.prepare("SELECT closed_date AS date, reason FROM pickup_closures WHERE closed_date >= date('now') ORDER BY closed_date LIMIT 400").all();
+            return noStoreJson(request, { closures: result.results });
+          }
+          if (request.method === "POST") {
+            const body = await parseBody(request);
+            const start = strictDateInput(body.startDate);
+            const end = strictDateInput(body.endDate);
+            const reason = strictTextInput(body.reason, 200) || "員工休假";
+            if (!start || !end || start > end) return noStoreJson(request, { error: "請選擇有效的休假日期範圍。" }, 400);
+            const first = Date.parse(`${start}T00:00:00Z`);
+            const last = Date.parse(`${end}T00:00:00Z`);
+            const days = Math.floor((last - first) / 86400000) + 1;
+            if (days > 366) return noStoreJson(request, { error: "單次最多設定 366 天。" }, 400);
+            await env.DB.batch(Array.from({ length: days }, (_, offset) => {
+              const date = new Date(first + offset * 86400000).toISOString().slice(0, 10);
+              return env.DB.prepare("INSERT INTO pickup_closures (closed_date, reason, created_by) VALUES (?1, ?2, ?3) ON CONFLICT(closed_date) DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by, updated_at = CURRENT_TIMESTAMP").bind(date, reason, admin.id);
+            }));
+            return noStoreJson(request, { ok: true, count: days });
+          }
+          if (request.method === "DELETE") {
+            const date = strictDateInput((await parseBody(request)).date);
+            if (!date) return noStoreJson(request, { error: "日期格式無效。" }, 400);
+            await env.DB.prepare("DELETE FROM pickup_closures WHERE closed_date = ?1").bind(date).run();
+            return noStoreJson(request, { ok: true });
+          }
+        }
+
         if (url.pathname === "/api/admin/points/rules" && request.method === "GET") {
           const rule = await readMemberPointRule(env);
           const totals = await env.DB.prepare(`
@@ -3215,6 +3244,13 @@ export default {
         }, 200, owner.browserId);
       }
 
+      if (url.pathname === "/api/pickup-closures" && request.method === "GET") {
+        const from = strictDateInput(url.searchParams.get("from")) || new Date().toISOString().slice(0, 10);
+        const to = strictDateInput(url.searchParams.get("to")) || from;
+        const result = await env.DB.prepare("SELECT closed_date AS date, reason FROM pickup_closures WHERE closed_date >= ?1 AND closed_date <= ?2 ORDER BY closed_date LIMIT 400").bind(from, to).all();
+        return noStoreJson(request, { closures: result.results });
+      }
+
       if (url.pathname === "/api/staff-applications" && request.method === "POST") {
         const body = await parseBody(request);
         const email = strictEmailInput(body.email);
@@ -3694,6 +3730,9 @@ export default {
             ? body.shippingAddress
             : null;
         if (!fulfillmentDate || !requestedAddress) return json(request, { error: "取貨／配送日期或地址格式無效。" }, 400);
+        if (shippingMethod === "pickup" && await env.DB.prepare("SELECT closed_date FROM pickup_closures WHERE closed_date = ?1 LIMIT 1").bind(fulfillmentDate).first()) {
+          return json(request, { error: "這一天店休無法取貨，請改選其他日期。" }, 400);
+        }
         const savedAddress = sessionUser
           ? await env.DB.prepare("SELECT full_name AS fullName, phone, address, city, zip FROM user_addresses WHERE user_id = ?1 ORDER BY is_default DESC, id ASC LIMIT 1").bind(sessionUser.id).first<Record<string, unknown>>()
           : null;

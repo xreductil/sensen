@@ -233,6 +233,12 @@
     fields.pickup.min = toIsoDate(minDate);
     const savedDate = saved('sensen-cart-pickup');
     fields.pickup.value = savedDate >= fields.pickup.min ? savedDate : fields.pickup.min;
+    const closureEnd = new Date(minDate); closureEnd.setDate(closureEnd.getDate() + 365);
+    const closureResponse = await api('/api/pickup-closures?from=' + fields.pickup.min + '&to=' + toIsoDate(closureEnd));
+    const closedDates = new Set((closureResponse.closures || []).map(item => item.date));
+    const nextOpenDate = date => { let candidate = date; for (let day = 0; day < 366 && closedDates.has(candidate); day += 1) { const next = new Date(candidate + 'T00:00:00'); next.setDate(next.getDate() + 1); candidate = toIsoDate(next); } return candidate; };
+    fields.pickup.value = nextOpenDate(fields.pickup.value);
+    fields.pickup.addEventListener('change', () => { if (fields.shipping.value === 'pickup' && closedDates.has(fields.pickup.value)) { setMessage('[data-checkout-quote-message]', '這一天店休無法取貨，請改選其他日期。', true); fields.pickup.value = nextOpenDate(fields.pickup.min); } });
     fields.pickup.title = '依購物車內最長製作時間計算，最早可選 ' + fields.pickup.min;
     syncDateLabel(); syncDeliveryFields(); await fillProfile(); await quote();
   };

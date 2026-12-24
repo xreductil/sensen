@@ -128,6 +128,10 @@ describe("sensen-api Worker", () => {
         path TEXT NOT NULL, target_id TEXT NOT NULL DEFAULT '', ip_hash TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pickup_closures (
+        closed_date TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS line_login_states (
         state TEXT PRIMARY KEY, nonce TEXT NOT NULL,
         return_to TEXT NOT NULL DEFAULT '/customer/admin/backup/',
