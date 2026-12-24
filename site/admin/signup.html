@@ -1,10 +1,42 @@
-<!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="申請員工帳號｜森森點心坊，僅供授權人員使用。">
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>員工帳號註冊｜森森點心坊</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="員工帳號註冊｜森森點心坊，僅供授權人員使用。">
   <link rel="canonical" href="https://www.sensen.com.tw/admin/signup.html">
-  <meta name="robots" content="noindex, nofollow"><title>申請員工帳號｜森森點心坊</title><link rel="stylesheet" href="/assets/site.css">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="manifest" href="./assets/site.webmanifest">
+  <link rel="stylesheet" href="./assets/css/main-CM9hUMvt.css">
+  <link rel="stylesheet" href="./password-toggle.css">
+  <link rel="stylesheet" href="./admin-mfa.css?v=20261208-signin-width-3">
+
   <link rel="icon" type="image/jpeg" href="/assets/images/sensen-favicon.jpg">
   <link rel="apple-touch-icon" href="/assets/images/sensen-favicon.jpg">
 </head>
-<body><main class="store-page"><section class="store-page-card"><h1>員工帳號註冊</h1><p>註冊後需由管理員核准。核准並完成信箱驗證後，才能登入員工後台。</p>
-<form data-staff-application><label>姓名<input name="name" required maxlength="120" autocomplete="name"></label><label>電子信箱<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>聯絡電話<input name="phone" type="tel" required maxlength="50" autocomplete="tel"></label><label>密碼<input name="password" type="password" required minlength="12" autocomplete="new-password"></label><button type="submit">註冊並送出審核</button><p data-message role="status"></p></form><p><a href="/admin/signin.html">返回員工登入</a></p></section></main><script src="staff-application.js"></script></body></html>
+<body>
+  <main class="container d-flex align-items-center justify-content-center min-vh-100 py-4">
+    <section class="card admin-signin-card">
+      <div class="card-body p-5">
+        <header class="text-center mb-4">
+          <div class="patria-admin-brand patria-auth-brand mb-4"><span class="patria-admin-icon"><i class="ti ti-tools-kitchen-2"></i></span><span class="patria-admin-copy"><strong>森森</strong><em>SENSEN BAKERY</em></span></div>
+          <h1 class="card-title h5 mb-2">員工帳號註冊</h1>
+          <p class="small text-muted mb-0">註冊後由管理員審核，核准並完成信箱驗證後即可登入。</p>
+        </header>
+        <form class="needs-validation mt-3" data-staff-application novalidate>
+          <div class="mb-3"><label for="staff-name" class="form-label">姓名</label><input id="staff-name" class="form-control" name="name" required maxlength="120" autocomplete="name"><div class="invalid-feedback">請輸入姓名。</div></div>
+          <div class="mb-3"><label for="staff-email" class="form-label">電子信箱</label><input id="staff-email" class="form-control" name="email" type="email" required maxlength="254" autocomplete="email"><div class="invalid-feedback">請輸入有效的電子信箱。</div></div>
+          <div class="mb-3"><label for="staff-phone" class="form-label">聯絡電話</label><input id="staff-phone" class="form-control" name="phone" type="tel" required maxlength="50" autocomplete="tel"><div class="invalid-feedback">請輸入聯絡電話。</div></div>
+          <div class="mb-3"><label for="staff-password" class="form-label">密碼</label><div class="password-field"><input id="staff-password" class="form-control" name="password" type="password" required minlength="12" autocomplete="new-password"><button class="password-toggle" type="button" data-password-toggle="staff-password" aria-label="顯示密碼" title="顯示密碼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button></div><div class="form-text">至少 12 個字元。</div><div class="invalid-feedback">密碼至少需要 12 個字元。</div></div>
+          <button class="btn btn-primary w-100" type="submit">註冊並送出審核</button>
+          <p class="small text-danger mt-3 mb-0" data-message role="status" aria-live="polite"></p>
+        </form>
+        <div class="text-center mt-3 small text-muted"><a href="signin.html" class="link-primary">返回員工登入</a></div>
+      </div>
+    </section>
+  </main>
+  <script src="./password-toggle.js"></script>
+  <script src="./staff-application.js"></script>
+</body>
+</html>

@@ -3,6 +3,8 @@
   const message = document.querySelector('[data-message]');
   form?.addEventListener('submit', async event => {
     event.preventDefault();
+    event.stopPropagation();
+    if (!form.checkValidity()) { form.classList.add('was-validated'); return; }
     const button = form.querySelector('button[type="submit"]');
     button.disabled = true;
     try {
