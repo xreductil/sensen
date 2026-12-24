@@ -2442,22 +2442,23 @@ export default {
             const id = strictNumberInput(body.id, 1, 2147483647, true);
             const decision = strictTextInput(body.decision, 20);
             if (!id || !["approve", "reject"].includes(decision || "")) return noStoreJson(request, { error: "審核資料格式錯誤。" }, 400);
-            const application = await env.DB.prepare("SELECT id, name, email, phone FROM staff_applications WHERE id = ?1 AND status = 'pending'").bind(id).first<{id:number;name:string;email:string;phone:string}>();
+            const application = await env.DB.prepare("SELECT id, name, email, phone, password_salt, password_hash FROM staff_applications WHERE id = ?1 AND status = 'pending'").bind(id).first<{id:number;name:string;email:string;phone:string;password_salt:string;password_hash:string}>();
             if (!application) return noStoreJson(request, { error: "申請不存在或已處理。" }, 404);
             if (decision === "reject") {
-              await env.DB.prepare("UPDATE staff_applications SET status = 'rejected', reviewed_by = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2 AND status = 'pending'").bind(admin.id, id).run();
+              await env.DB.prepare("UPDATE staff_applications SET status = 'rejected', reviewed_by = ?1, reviewed_at = CURRENT_TIMESTAMP, password_salt = NULL, password_hash = NULL WHERE id = ?2 AND status = 'pending'").bind(admin.id, id).run();
               return noStoreJson(request, { ok: true });
             }
             const role = strictTextInput(body.role, 40);
             if (!role || !["viewer", "support", "content_manager", "order_manager", "marketing_manager"].includes(role)) return noStoreJson(request, { error: "請指定有效的員工職務。" }, 400);
             if (await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 LIMIT 1").bind(application.email).first()) return noStoreJson(request, { error: "此信箱已有帳號，無法核准。" }, 409);
-            const inserted = await env.DB.prepare("INSERT INTO users (name, email, phone, role, password_salt, password_hash, email_verified_at) VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL)").bind(application.name, application.email, application.phone, role).run();
+            const inserted = await env.DB.prepare("INSERT INTO users (name, email, phone, role, password_salt, password_hash, email_verified_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)").bind(application.name, application.email, application.phone, role, application.password_salt, application.password_hash).run();
             const userId = Number(inserted.meta.last_row_id);
             const changed = await env.DB.prepare("UPDATE staff_applications SET status = 'approved', reviewed_by = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2 AND status = 'pending'").bind(admin.id, id).run();
             if (!changed.meta.changes) {
               await env.DB.prepare("DELETE FROM users WHERE id = ?1").bind(userId).run();
               return noStoreJson(request, { error: "申請已由其他管理員處理。" }, 409);
             }
+            await env.DB.prepare("UPDATE staff_applications SET password_salt = NULL, password_hash = NULL WHERE id = ?1").bind(id).run();
             const token = await issueAccountToken(env, userId, "verify_email", application.email);
             const delivered = await sendAccountEmail(env, "verify_email", application.email, token, true);
             return noStoreJson(request, { ok: true, message: delivered ? "已核准並寄出信箱驗證連結。" : "已核准；驗證信寄送失敗，請管理員稍後協助重寄。" }, 202);
@@ -3219,11 +3220,15 @@ export default {
         const email = strictEmailInput(body.email);
         const name = strictTextFromBody(body, "name", "", 120, true);
         const phone = strictTextFromBody(body, "phone", "", 50);
+        const passwordError = await passwordPolicyError(body.password, true);
+        if (passwordError) return noStoreJson(request, { error: passwordError }, passwordError.includes("暫時") ? 503 : 400);
         if (!email || !name || phone === null) return noStoreJson(request, { error: "請填寫有效姓名、信箱與電話。" }, 400);
         if (!(await allowRateLimit(env, request, "staff-application-ip", 5, 60 * 60)) || !(await allowRateLimit(env, request, "staff-application-email", 2, 24 * 60 * 60, email))) return noStoreJson(request, { error: "申請次數過多，請稍後再試。" }, 429);
         if (await env.DB.prepare("SELECT id FROM users WHERE lower(email) = ?1 LIMIT 1").bind(email).first()) return noStoreJson(request, { error: "此信箱已有帳號，請聯絡管理員。" }, 409);
         const pending = await env.DB.prepare("SELECT id FROM staff_applications WHERE lower(email) = ?1 AND status = 'pending' LIMIT 1").bind(email).first();
-        if (!pending) await env.DB.prepare("INSERT INTO staff_applications (name, email, phone) VALUES (?1, ?2, ?3)").bind(name, email, phone).run();
+        const credentials = await createPasswordHash(String(body.password));
+        if (!pending) await env.DB.prepare("INSERT INTO staff_applications (name, email, phone, password_salt, password_hash) VALUES (?1, ?2, ?3, ?4, ?5)").bind(name, email, phone, credentials.salt, credentials.hash).run();
+        else await env.DB.prepare("UPDATE staff_applications SET name = ?1, phone = ?2, password_salt = ?3, password_hash = ?4 WHERE id = ?5 AND status = 'pending'").bind(name, phone, credentials.salt, credentials.hash, pending.id).run();
         return noStoreJson(request, { ok: true, message: "申請已送出，待管理員審核。核准後會收到信箱驗證連結。" }, 202);
       }
 
@@ -3269,7 +3274,7 @@ export default {
         const credentials = await createPasswordHash(body.password as string);
         const updated = await env.DB.prepare(`UPDATE users SET password_salt = ?1, password_hash = ?2,
           email_verified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?3 AND lower(email) = ?4 AND email_verified_at IS NULL AND password_hash IS NULL`)
+          WHERE id = ?3 AND lower(email) = ?4 AND email_verified_at IS NULL`)
           .bind(credentials.salt, credentials.hash, action.user_id, action.target_email).run();
         return updated.meta.changes
           ? noStoreJson(request, { ok: true, message: "信箱已驗證，請登入。" })
