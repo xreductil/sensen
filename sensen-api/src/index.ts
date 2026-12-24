@@ -7,7 +7,9 @@ const GUEST_CART_TTL_SECONDS = 90 * 24 * 60 * 60;
 const GUEST_COOKIE_PATTERN = /^v1\.[0-9a-f]{64}$/;
 const PASSWORD_SALT_PREFIX = "v2$";
 const PASSWORD_LEGACY_ITERATIONS = 100000;
-const PASSWORD_ITERATIONS = 220000;
+// Cloudflare Workers WebCrypto rejects PBKDF2 iteration counts above 100,000.
+// Keep new hashes and verification on the supported maximum for this runtime.
+const PASSWORD_ITERATIONS = 100000;
 const ACCOUNT_SITE_ORIGIN = "https://www.sensen.com.tw";
 const ACCOUNT_TOKEN_TTL_SECONDS = 30 * 60;
 const ALLOWED_CORS_ORIGINS = new Set([
