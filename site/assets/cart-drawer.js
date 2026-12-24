@@ -20,6 +20,7 @@
   const checkoutLink = drawer.querySelector('a[href="/checkout/"]');
   const applyCouponButton = drawer.querySelector('[data-cart-apply-coupon]');
   let quoteTimer;
+  let closedPickupDates = new Set();
   if (applyCouponButton) applyCouponButton.hidden = true;
   const money = (value) => `$${Number(value || 0).toFixed(2)}`;
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
@@ -29,6 +30,15 @@
     return message;
   };
   const toIsoDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const nextCalendarDate = (date) => { const next = new Date(`${date}T00:00:00`); next.setDate(next.getDate() + 1); return toIsoDate(next); };
+  const nextOpenPickupDate = (date) => {
+    let candidate = date;
+    for (let day = 0; day < 366 && closedPickupDates.has(candidate); day += 1) candidate = nextCalendarDate(candidate);
+    return candidate;
+  };
+  const updatePickupDateHint = (message = '') => {
+    dateHintEl.textContent = message || `最早可取貨日期：${pickupInput.min}；休假日不能取貨，選到休假日會移至下一個可取貨日。`;
+  };
   const saveFields = () => {
     localStorage.setItem('sensen-cart-coupon', couponInput.value.trim().toUpperCase());
     localStorage.setItem('sensen-cart-pickup', pickupInput.value);
@@ -91,7 +101,13 @@
       pickupInput.min = toIsoDate(minDate);
       const savedPickup = localStorage.getItem('sensen-cart-pickup') || '';
       pickupInput.value = savedPickup >= pickupInput.min ? savedPickup : pickupInput.min;
-      dateHintEl.textContent = products.length ? `最早可取貨日期：${pickupInput.min}（依購物車內最長製作時間計算）` : '';
+      const maxDate = new Date(minDate);
+      maxDate.setDate(maxDate.getDate() + 365);
+      const closureResponse = await fetch(`/api/pickup-closures?from=${pickupInput.min}&to=${toIsoDate(maxDate)}`, { headers: { Accept: 'application/json' } });
+      if (!closureResponse.ok) throw new Error('休假日期暫時無法載入，請稍後再試。');
+      closedPickupDates = new Set(((await closureResponse.json()).closures || []).map(item => item.date));
+      pickupInput.value = nextOpenPickupDate(pickupInput.value);
+      updatePickupDateHint();
       saveFields();
       itemsEl.innerHTML = products.map((item) => `<article class="sensen-cart-item"><img src="${escapeHtml(item.img || '')}" alt=""><div><h3>${escapeHtml(item.title || '商品')}</h3><small>${escapeHtml(item.cat || '')} · ${escapeHtml(item.priceMode || '不指定')} ${money(item.priceValue)} · 製作時間 ${Number(item.day || 5)} 天 · 庫存 ${Math.max(0, Number(item.quantity || 0))} 件</small><div class="sensen-cart-qty"><button type="button" data-cart-id="${escapeHtml(item.id)}" data-cart-qty="${Number(item.qty) - 1}" aria-label="減少數量">−</button><b>${Number(item.qty)}</b><button type="button" data-cart-id="${escapeHtml(item.id)}" data-cart-qty="${Number(item.qty) + 1}" aria-label="增加數量"${Number(item.qty) >= Number(item.quantity || 0) ? ' disabled' : ''}>＋</button><button type="button" class="sensen-cart-remove" data-cart-remove="${escapeHtml(item.id)}" aria-label="移除商品" title="移除商品"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h8l1-13M10 11v5m4-5v5"></path></svg><span class="site-sr-only">移除商品</span></button></div></div><strong>${money(Number(item.priceValue || 0) * Number(item.qty || 0))}</strong></article>`).join('');
       if (products.length && couponInput.value.trim()) await applyQuote(cart);
@@ -149,7 +165,13 @@
     }, 500);
   });
   couponInput.addEventListener('change', saveFields);
-  pickupInput.addEventListener('change', saveFields);
+  pickupInput.addEventListener('change', () => {
+    if (closedPickupDates.has(pickupInput.value)) {
+      pickupInput.value = nextOpenPickupDate(nextCalendarDate(pickupInput.value));
+      updatePickupDateHint('所選日期為店休，已移至下一個可取貨日。');
+    } else updatePickupDateHint();
+    saveFields();
+  });
   itemsEl.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-cart-id], [data-cart-remove]');
     if (!button) return;

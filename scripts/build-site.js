@@ -29,8 +29,8 @@ const BOSTON_FLAVOR_PRODUCT_IDS = new Set([
   "top-house-pa3-boston-gift", "top-house-pa4-boston-gift",
 ]);
 const isBostonFlavorProductPath = localPath => [...BOSTON_FLAVOR_PRODUCT_IDS].some(id => localPath.includes(`/${id}`));
-const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261009-cart-remove-icon-1";
-const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261217-order-review-1";
+const CART_DRAWER_SCRIPT_URL = "/assets/cart-drawer.js?v=20261225-pickup-closures-1";
+const CHECKOUT_SCRIPT_URL = "/assets/checkout-page.js?v=20261225-pickup-closures-1";
 const CHECKOUT_CSS_URL = "/assets/checkout.css?v=20261217-order-review-1";
 const HOME_NEWS_SCRIPT_URL = "/assets/home-news.js?v=20260912-home-news-thumbnails-2";
 const EXTRA_MARKDOWN_PAGES = [
