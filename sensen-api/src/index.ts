@@ -39,12 +39,12 @@ const ADMIN_ROLE_PERMISSIONS: Record<string, ReadonlySet<string>> = {
   admin: new Set(["*"]),
   viewer: new Set([
     "dashboard:read", "content:read", "inventory:read", "orders:read",
-    "customers:read", "engagement:read", "marketing:read", "loyalty:read",
+    "customers:read", "engagement:read", "marketing:read", "loyalty:read", "calendar:read",
   ]),
-  support: new Set(["dashboard:read", "orders:read", "orders:write", "customers:read", "engagement:read"]),
-  content_manager: new Set(["dashboard:read", "content:read", "content:write", "inventory:read", "inventory:write"]),
-  order_manager: new Set(["dashboard:read", "orders:read", "orders:write", "customers:read", "engagement:read"]),
-  marketing_manager: new Set(["dashboard:read", "marketing:read", "marketing:write"]),
+  support: new Set(["dashboard:read", "orders:read", "orders:write", "customers:read", "engagement:read", "calendar:read", "calendar:write"]),
+  content_manager: new Set(["dashboard:read", "content:read", "content:write", "inventory:read", "inventory:write", "calendar:read", "calendar:write"]),
+  order_manager: new Set(["dashboard:read", "orders:read", "orders:write", "customers:read", "engagement:read", "calendar:read", "calendar:write"]),
+  marketing_manager: new Set(["dashboard:read", "marketing:read", "marketing:write", "calendar:read", "calendar:write"]),
 };
 
 const isPrivilegedRole = (role: unknown) => Object.prototype.hasOwnProperty.call(
@@ -54,6 +54,7 @@ const isPrivilegedRole = (role: unknown) => Object.prototype.hasOwnProperty.call
 
 const adminPermissionForRequest = (pathname: string, method: string) => {
   if (pathname === "/api/admin/summary") return "dashboard:read";
+  if (pathname === "/api/admin/pickup-closures") return method === "GET" ? "calendar:read" : "calendar:write";
   if (pathname === "/api/admin/points/rules") return method === "GET" ? "loyalty:read" : "loyalty:write";
   if (pathname === "/api/admin/images" || pathname === "/api/admin/news") {
     return method === "GET" ? "content:read" : "content:write";
