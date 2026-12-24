@@ -1,0 +1,101 @@
+.pickup-month-calendar {
+  overflow: hidden;
+}
+
+.pickup-calendar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.pickup-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-top: 1px solid #e5e7eb;
+  border-left: 1px solid #e5e7eb;
+}
+
+.pickup-calendar-weekday,
+.pickup-calendar-day {
+  min-width: 0;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.pickup-calendar-weekday {
+  padding: 0.65rem 0.35rem;
+  text-align: center;
+  background: #f8fafc;
+  color: #667085;
+  font-size: 0.85rem;
+}
+
+.pickup-calendar-day {
+  min-height: 105px;
+  padding: 0.55rem;
+  background: #fff;
+}
+
+.pickup-calendar-day.is-empty {
+  background: #fafafa;
+}
+
+.pickup-calendar-day.is-today {
+  box-shadow: inset 0 0 0 2px #206bc4;
+}
+
+.pickup-calendar-day-number {
+  font-weight: 600;
+}
+
+.pickup-calendar-closure {
+  display: block;
+  margin-top: 0.4rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.35rem;
+  background: #fff1f0;
+  color: #b42318;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pickup-calendar-closure::before {
+  content: '休假 · ';
+}
+
+.pickup-calendar-legend {
+  color: #667085;
+  font-size: 0.85rem;
+}
+
+.pickup-calendar-legend .pickup-calendar-closure::before {
+  content: none;
+}
+
+@media (max-width: 575.98px) {
+  .pickup-calendar-day {
+    min-height: 76px;
+    padding: 0.35rem 0.2rem;
+  }
+
+  .pickup-calendar-weekday {
+    padding: 0.5rem 0.1rem;
+    font-size: 0.75rem;
+  }
+
+  .pickup-calendar-day-number {
+    font-size: 0.82rem;
+  }
+
+  .pickup-calendar-closure {
+    margin-top: 0.25rem;
+    padding: 0.2rem;
+    font-size: 0.68rem;
+  }
+
+  .pickup-calendar-closure::before {
+    content: '';
+  }
+}
