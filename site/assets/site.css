@@ -7264,6 +7264,12 @@ body:has(.seasonal-catalog-page) .menu-item:nth-child(3) > a {
   body:has(.product-detail-hero) .menu { gap: 16px 38px; }
 }
 
+@media (min-width: 1201px) and (max-width: 1400px) {
+  body:has(.boston-page) .menu,
+  body:has(.catering-page) .menu,
+  body:has(.product-detail-hero) .menu { gap: 14px; }
+}
+
 .page-main:has(.emerald-product-page) { background: #fff; }
 .page-main:has(.product-detail-hero) .page-hero { width: 100%; margin: 0; padding: 0; }
 .product-detail-hero .hero-banner,
