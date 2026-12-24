@@ -51,7 +51,7 @@
         <section class="admin-mfa-panel" data-admin-mfa-panel hidden>
           <div data-admin-mfa-setup hidden>
             <h2 class="h6 mb-2">設定 Microsoft Authenticator</h2>
-            <p class="small text-muted mb-3">請在 Microsoft Authenticator 新增「其他帳戶」，選擇手動輸入設定金鑰，再輸入 App 顯示的 6 位數驗證碼。</p>
+            <p class="small text-muted mb-3">要在多台手機共用此帳號，請先讓每台手機的 Microsoft Authenticator 都掃描下方同一個 QR Code；也可在每台手機手動輸入相同設定金鑰。完成所有手機設定後，再輸入任一台顯示的 6 位數驗證碼。</p>
             <div class="admin-mfa-detail">
               <span>帳戶</span>
               <strong data-admin-mfa-account></strong>
@@ -62,10 +62,10 @@
             </div>
             <div class="admin-mfa-qr-wrap" data-admin-mfa-qr-wrap hidden>
               <div class="admin-mfa-qr" data-admin-mfa-qr aria-label="Microsoft Authenticator 綁定 QR Code"></div>
-              <p class="small text-muted mt-2 mb-0">也可以使用 Microsoft Authenticator 掃描 QR Code 綁定。</p>
+              <p class="small text-muted mt-2 mb-0">請在所有要共用此帳號的手機上掃描這個 QR Code，再完成驗證。</p>
               <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-admin-mfa-refresh>重新產生 QR Code</button>
             </div>
-            <p class="small text-muted mt-2 mb-3">金鑰只會在這次設定流程中顯示，請勿提供給他人。</p>
+            <p class="small text-muted mt-2 mb-3">這組金鑰會讓持有它的人產生登入驗證碼，只分享給你本人使用的手機。設定完成後不會再次顯示。</p>
           </div>
           <div class="mb-3">
             <label for="mfa-code" class="form-label">Microsoft Authenticator 驗證碼</label>
