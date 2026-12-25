@@ -97,13 +97,18 @@
   const action = Object.hasOwn(settings, requestedAction) ? requestedAction : 'request_reset';
   const selected = settings[action] || settings.request_reset;
   title.textContent = selected[0];
+  if (staff) form.className = 'needs-validation mt-3';
   if (action === 'request_reset') {
-    form.innerHTML = '<label>帳號電子信箱<input name="email" type="email" autocomplete="email" required></label><button type="submit">寄送重設連結</button>';
+    form.innerHTML = staff
+      ? '<div class="mb-3"><label for="reset-email" class="form-label">帳號電子信箱</label><input id="reset-email" class="form-control" name="email" type="email" autocomplete="email" required></div><button class="btn btn-primary w-100" type="submit">寄送重設連結</button>'
+      : '<label>帳號電子信箱<input name="email" type="email" autocomplete="email" required></label><button type="submit">寄送重設連結</button>';
   } else if (action === 'change_email') {
     form.innerHTML = '<p>確認後將更新帳號信箱，並登出所有裝置。</p><button type="submit">確認新信箱</button>';
   } else {
     const minimum = staff ? 12 : 15;
-    form.innerHTML = `<label>新密碼（至少 ${minimum} 碼）<input name="password" type="password" minlength="${minimum}" maxlength="128" autocomplete="new-password" required></label><label>再次輸入新密碼<input name="confirmation" type="password" minlength="${minimum}" maxlength="128" autocomplete="new-password" required></label><button type="submit">${selected[0]}</button>`;
+    form.innerHTML = staff
+      ? `<div class="mb-3"><label for="reset-new-password" class="form-label">新密碼（至少 ${minimum} 碼）</label><input id="reset-new-password" class="form-control" name="password" type="password" minlength="${minimum}" maxlength="128" autocomplete="new-password" required></div><div class="mb-3"><label for="reset-confirm-password" class="form-label">再次輸入新密碼</label><input id="reset-confirm-password" class="form-control" name="confirmation" type="password" minlength="${minimum}" maxlength="128" autocomplete="new-password" required></div><button class="btn btn-primary w-100" type="submit">${selected[0]}</button>`
+      : `<label>新密碼（至少 ${minimum} 碼）<input name="password" type="password" minlength="${minimum}" maxlength="128" autocomplete="new-password" required></label><label>再次輸入新密碼<input name="confirmation" type="password" minlength="${minimum}" maxlength="128" autocomplete="new-password" required></label><button type="submit">${selected[0]}</button>`;
   }
   form.addEventListener('submit', async event => {
     event.preventDefault();
