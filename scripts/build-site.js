@@ -4648,6 +4648,7 @@ function syncFooterLinks() {
 
 function externalizeInlineScripts() {
   if (!fs.existsSync(OUT_DIR)) return;
+  fs.copyFileSync(path.join(__dirname, "site-navigation.js"), path.join(OUT_DIR, "assets", "site-navigation.js"));
   const inlineDir = path.join(OUT_DIR, "assets", "inline");
   fs.rmSync(inlineDir, { recursive: true, force: true });
   fs.mkdirSync(inlineDir, { recursive: true });
@@ -4658,7 +4659,7 @@ function externalizeInlineScripts() {
   for (const filePath of walk(OUT_DIR)) {
     if (path.extname(filePath).toLowerCase() !== ".html") continue;
     const html = fs.readFileSync(filePath, "utf8");
-    const updated = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (full, attributes, body) => {
+    let updated = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (full, attributes, body) => {
       if (/\bsrc\s*=/i.test(attributes)) return full;
       const typeMatch = attributes.match(/\btype\s*=\s*["']([^"']+)["']/i);
       const type = String(typeMatch?.[1] || "").toLowerCase();
@@ -4666,10 +4667,16 @@ function externalizeInlineScripts() {
       if (type && !["text/javascript", "application/javascript", "module"].includes(type)) return full;
       const source = body.trim();
       if (!source) return full;
+      if (source.includes(".menu-toggle") && source.includes("#site-menu")) {
+        return '<script src="/assets/site-navigation.js?v=20261226-mobile-menu-1"></script>';
+      }
       const digest = crypto.createHash("sha256").update(source).digest("hex").slice(0, 20);
       fs.writeFileSync(path.join(inlineDir, `${digest}.js`), `${source}\n`);
       return `<script src="/assets/inline/${digest}.js"></script>`;
     });
+    if (/class=["'][^"']*\bmenu-toggle\b/.test(updated) && !updated.includes("site-navigation.js")) {
+      updated = updated.replace(/<\/body>/i, '<script src="/assets/site-navigation.js?v=20261226-mobile-menu-1"></script>\n</body>');
+    }
     if (updated !== html) fs.writeFileSync(filePath, updated);
   }
 }
