@@ -2642,13 +2642,6 @@ export default {
             ? await env.DB.prepare(`${productSelect} LEFT JOIN categories c ON c.id = p.category_id WHERE p.slug = ?1 OR CAST(p.id AS TEXT) = ?1 LIMIT 1`).bind(lookup).first<ProductRow>()
             : null;
           if (request.method === "PATCH" && !existing) return json(request, { error: "找不到商品。" }, 404);
-          if (request.method === "PATCH" && Object.keys(body).every((key) => ["id", "quantity"].includes(key)) && Object.hasOwn(body, "quantity")) {
-            const stock = strictNumberInput(body.quantity, 0, 1000000, true);
-            if (stock === null) return json(request, { error: "庫存數量必須是 0 至 1,000,000 的整數。" }, 400);
-            await env.DB.prepare("UPDATE products SET stock = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2").bind(stock, existing?.db_id).run();
-            const updated = await env.DB.prepare(`${productSelect} LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?1`).bind(existing?.db_id).first<ProductRow>();
-            return json(request, { product: updated ? adminProductFromRow(updated) : null });
-          }
           const existingMetadata = parseJson<Record<string, unknown>>(existing?.metadata_json, {});
           const existingVariants = existingMetadata.variants && typeof existingMetadata.variants === "object" && !Array.isArray(existingMetadata.variants)
             ? existingMetadata.variants as Record<string, unknown>
