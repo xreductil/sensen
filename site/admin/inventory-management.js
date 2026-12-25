@@ -478,7 +478,7 @@
         : summary.isTiered
           ? `<div><span class="text-secondary">原價</span> ${money(summary.originalPrice)}${markDefault('原價')}</div><div><span class="text-danger">特價</span> ${money(summary.salePrice)}${markDefault('特價')}</div>${summary.options.filter(([label]) => !['原價', '特價'].includes(label)).map(([label, value]) => `<small class="d-block text-secondary">${escapeHtml(label)}：${money(value)}${markDefault(label)}</small>`).join('')}`
           : summary.options.map(([label, value]) => `<div><span class="text-secondary">${escapeHtml(label)}</span> ${money(value)}${markDefault(label)}</div>`).join('');
-      return `<tr class="align-middle"><td><div class="d-flex align-items-center gap-3"><img src="${escapeHtml(item.img || '/images/admin/product-1.webp')}" alt="${escapeHtml(item.title)}" class="avatar avatar-md rounded object-fit-cover" style="width:48px;height:48px;" data-fallback-image><div><strong>${escapeHtml(item.title)}</strong><small class="d-block text-secondary">${escapeHtml(item.day || '')} 天製作</small></div></div></td><td>${escapeHtml(item.sku || item.id)}</td><td>${escapeHtml(item.cat || '')}</td><td>${escapeHtml(displaySpec(item.spec) || '—')}</td><td>${priceMarkup}</td><td class="${Number(item.quantity || 0) < 10 ? 'text-danger fw-bold' : ''}">${Number(item.quantity || 0)}</td><td><span class="badge ${item.published === false ? 'text-bg-secondary' : 'text-bg-success'}">${item.published === false ? '下架' : '上架'}</span></td><td><button type="button" class="btn btn-sm btn-outline-primary me-1" data-inventory-edit="${escapeHtml(item.id)}">編輯</button><button type="button" class="btn btn-sm btn-outline-secondary me-1" data-inventory-toggle="${escapeHtml(item.id)}">${item.published === false ? '上架' : '下架'}</button><button type="button" class="btn btn-sm btn-outline-danger" data-inventory-delete="${escapeHtml(item.id)}">刪除</button></td></tr>`;
+      return `<tr class="align-middle"><td><div class="d-flex align-items-center gap-3"><img src="${escapeHtml(item.img || '/images/admin/product-1.webp')}" alt="${escapeHtml(item.title)}" class="avatar avatar-md rounded object-fit-cover" style="width:48px;height:48px;" data-fallback-image><div><strong>${escapeHtml(item.title)}</strong><small class="d-block text-secondary">${escapeHtml(item.day || '')} 天製作</small></div></div></td><td>${escapeHtml(item.sku || item.id)}</td><td>${escapeHtml(item.cat || '')}</td><td>${escapeHtml(displaySpec(item.spec) || '—')}</td><td>${priceMarkup}</td><td><div class="d-flex align-items-center gap-1"><input class="form-control form-control-sm" style="width:5.5rem" type="number" min="0" max="1000000" step="1" value="${Number(item.quantity || 0)}" aria-label="${escapeHtml(item.title)} 庫存數量" data-inventory-quantity="${escapeHtml(item.id)}"><button type="button" class="btn btn-sm btn-outline-primary" data-inventory-save-quantity="${escapeHtml(item.id)}">更新</button></div><small class="d-block text-secondary" data-inventory-quantity-message="${escapeHtml(item.id)}" aria-live="polite"></small></td><td><span class="badge ${item.published === false ? 'text-bg-secondary' : 'text-bg-success'}">${item.published === false ? '下架' : '上架'}</span></td><td><button type="button" class="btn btn-sm btn-outline-primary me-1" data-inventory-edit="${escapeHtml(item.id)}">編輯</button><button type="button" class="btn btn-sm btn-outline-secondary me-1" data-inventory-toggle="${escapeHtml(item.id)}">${item.published === false ? '上架' : '下架'}</button><button type="button" class="btn btn-sm btn-outline-danger" data-inventory-delete="${escapeHtml(item.id)}">刪除</button></td></tr>`;
     }).join('') : '<tr><td colspan="8" class="text-secondary py-4">沒有符合條件的商品。</td></tr>';
     $$('[data-fallback-image]').forEach(image => image.addEventListener('error', () => {
       image.removeAttribute('data-fallback-image');
@@ -492,6 +492,30 @@
       pagination.querySelectorAll('[data-inventory-page]').forEach(button => button.addEventListener('click', event => { event.preventDefault(); if (button.closest('.page-item').classList.contains('disabled')) return; const target = button.dataset.inventoryPage; currentPage = target === 'next' ? currentPage + 1 : target === 'prev' ? currentPage - 1 : Number(target); render(); }));
     }
     $$('[data-inventory-edit]').forEach(button => button.addEventListener('click', () => open(products.find(item => item.id === button.dataset.inventoryEdit))));
+    $$('[data-inventory-save-quantity]').forEach(button => button.addEventListener('click', async () => {
+      const id = button.dataset.inventorySaveQuantity;
+      const input = $(`[data-inventory-quantity="${CSS.escape(id)}"]`);
+      const message = $(`[data-inventory-quantity-message="${CSS.escape(id)}"]`);
+      const quantity = Number(input?.value);
+      if (!input || !Number.isInteger(quantity) || quantity < 0 || quantity > 1000000) {
+        if (message) message.textContent = '請輸入 0 至 1,000,000 的整數。';
+        return;
+      }
+      button.disabled = true;
+      if (message) message.textContent = '儲存中…';
+      try {
+        const result = await api('/api/admin/products', { method: 'PATCH', body: JSON.stringify({ id, quantity }) });
+        const item = products.find(product => product.id === id);
+        if (item) item.quantity = Number(result.product?.quantity ?? quantity);
+        if (message) message.textContent = '已更新';
+        notifyProductUpdate(id);
+        input.classList.toggle('text-danger', quantity < 10);
+      } catch (error) {
+        if (message) message.textContent = error.message || '庫存更新失敗。';
+      } finally {
+        button.disabled = false;
+      }
+    }));
     $$('[data-inventory-toggle]').forEach(button => button.addEventListener('click', async () => { const item = products.find(product => product.id === button.dataset.inventoryToggle); if (!item) return; await api('/api/admin/products', { method: 'PATCH', body: JSON.stringify({ id: item.id, published: item.published === false }) }); notifyProductUpdate(item.id); await load(); }));
     $$('[data-inventory-delete]').forEach(button => button.addEventListener('click', async () => { const item = products.find(product => product.id === button.dataset.inventoryDelete); if (!item || !window.confirm(`確定刪除「${item.title}」？`)) return; await api('/api/admin/products', { method: 'DELETE', body: JSON.stringify({ id: item.id }) }); notifyProductUpdate(item.id); await load(); }));
   }
